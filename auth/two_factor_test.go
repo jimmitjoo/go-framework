@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/auth"
 	"go.laravel.com/auth/totp"
 	"go.laravel.com/config"
+	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/db/mysql"
 	"go.laravel.com/db/postgres"
@@ -713,6 +714,22 @@ func TestSecretsEncryptedWithAPreviousKeyKeepWorking(t *testing.T) {
 	lost := next.NewBrowser()
 	logIn(lost).AssertRedirect("/two-factor-challenge")
 	recoverWith(lost, codes[0]).AssertRedirect("/dashboard")
+}
+
+func TestTestsCreateAUserWhoHasTwoFactorOn(t *testing.T) {
+	client := laraveltest.New(t, twoFactorOptions("sqlite::memory:", true), laraveltest.RefreshDatabase)
+	secret := totp.NewSecret()
+	encrypted, err := crypt.EncryptString(client.Context(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, now := createAccount(t, client, twoFactorEmail), client.Now()
+	if err := model.Update(client.Context(), &account, db.Values{"two_factor_secret": encrypted, "two_factor_confirmed_at": now}); err != nil {
+		t.Fatal(err)
+	}
+
+	logIn(client).AssertRedirect("/two-factor-challenge")
+	challenge(client, codeAt(t, client, secret)).AssertRedirect("/dashboard").AssertAuthenticatedAs(&account)
 }
 
 func TestTwoFactorNeedsASession(t *testing.T) {
