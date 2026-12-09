@@ -57,7 +57,7 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-All of them need the [session](session.md), so they belong in the `web` group.
+Adding a passkey, removing one, and logging in with one need the [session](session.md), so the routes belong in the `web` group.
 
 <a name="the-site-passkeys-belong-to"></a>
 ### The site passkeys belong to
@@ -125,6 +125,9 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if len(form.Name) > 255 {
+		return web.Invalid("name", "The name may not be longer than 255 characters.")
+	}
 
 	created, err := passkey.Register(r, form.Name, form.Credential)
 	if err != nil {
@@ -137,13 +140,13 @@ func Store(r *web.Request) *web.Response {
 
 [`r.JSON`](requests.md) reads the page's JSON body, and the `jsontext.Value` field keeps the browser's answer as it was sent, for `Register` to check.
 
-The `Account` is how the user's device lists the passkey: `Name` tells the user's accounts on your site apart, and is usually their email address, and `DisplayName` is their own name. The name that `Register` takes is for your settings page instead, such as "MacBook" or "YubiKey". A passkey without one is called "Passkey". The `name` column holds 255 characters, so check the length where your application accepts longer input.
+The `Account` is how the user's device lists the passkey: `Name` tells the user's accounts on your site apart, and is usually their email address, and `DisplayName` is their own name. The name that `Register` takes is for your settings page instead, such as "MacBook" or "YubiKey". A passkey without one is called "Passkey". The `name` column holds 255 characters and `Register` doesn't check the length itself, which is why `Store` does.
 
 The options ask for a passkey that the device can find without a username and that verifies the user with a fingerprint, face, or PIN. They also list the user's existing passkeys, so a device that already holds one declines to add a second.
 
 Both functions ask for the password themselves. If the user hasn't [confirmed their password](authentication.md#confirming-the-password) within `AUTH_PASSWORD_TIMEOUT`, they return `auth.ErrPasswordConfirmationRequired`: a `423` for a request that expects JSON, and a redirect to your `password.confirm` page otherwise. You don't need the `RequirePassword` middleware on these routes. This way, someone who finds a laptop unlocked can't add a key of their own to the account.
 
-The session keeps the challenge for five minutes, and for one answer. `Register` returns the stored `passkey.Passkey`, whose JSON form holds the `id`, the `name`, `created_at`, and `last_used_at`.
+The session keeps the challenge for five minutes, and until an answer arrives. `Register` returns the stored `passkey.Passkey`, whose JSON form holds the `id`, the `name`, `created_at`, `updated_at`, and `last_used_at`.
 
 <a name="adding-a-passkey-in-the-browser"></a>
 ### In the browser
@@ -244,13 +247,13 @@ async function logInWithPasskey() {
 
 Before it logs anyone in, `Login` makes sure that:
 
-- the answer signs the challenge that this session's `LoginOptions` created, within five minutes, and that no answer has been given to it before, so a recorded answer can't be replayed;
+- the answer signs the challenge that this session's `LoginOptions` created, within five minutes. An answer takes the challenge out of the session, so the session can't answer it a second time;
 - the browser collected it on a page of your own [origin](#the-site-passkeys-belong-to), so an answer relayed by a phishing site fails;
 - the signature matches the public key that was stored when the passkey was added;
 - the device verified the user with a fingerprint, face, or PIN, and didn't just detect a touch;
 - the passkey's count of uses went up.
 
-The last check is about copied keys. A security key counts each use, and reports the count when it signs. If a passkey reports a count that isn't higher than the last one Laravel saw, a copy of it may be in use, and `Login` refuses it. Passkeys that sync between devices, such as those in iCloud Keychain or a password manager, don't count at all, and aren't affected.
+The last check is about copied keys. A security key counts each use, and reports the count when it signs. If a passkey reports a count that isn't higher than the last one Laravel saw, a copy of it may be in use, and `Login` refuses it. Passkeys that sync between devices, such as those in iCloud Keychain or a password manager, don't count at all, and aren't affected. To compare the count, `Login` lets one login at a time through for each passkey with a lock in your [cache](cache.md), so an application that runs on several servers needs a cache store that they share.
 
 A passkey can't be guessed, so `Login` doesn't throttle attempts the way [`ConfirmPassword`](authentication.md#confirming-the-password) does. You may still put a [rate limit](rate-limiting.md) on the two login routes to keep load down.
 

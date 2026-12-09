@@ -846,7 +846,7 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, `UpdatePassword`, `ConfirmPassword`, and the [two-factor](two-factor.md) and [passkey](passkeys.md) functions return an error on those routes, and `RequirePassword` fails the request.
+A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, `UpdatePassword`, `ConfirmPassword`, the [two-factor](two-factor.md) functions, and the [passkey](passkeys.md) functions that add, remove, or log in with a passkey return an error on those routes, and `RequirePassword` fails the request.
 
 <a name="testing"></a>
 ## Testing
