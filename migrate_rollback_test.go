@@ -83,7 +83,7 @@ func TestMigrateRollbackNamesTheMigrationWithoutADown(t *testing.T) {
 	app := migratedInBatches(t, "", config.Local, []db.Migration{commandMigrations[0], reversibleMigrations[1]})
 
 	_, stderr, err := runCommand(t, app, "migrate:reset")
-	want := "migration `2026_11_10_120000_create_users_table` can't be rolled back: db: the migration has no Down function"
+	want := "db: migration `2026_11_10_120000_create_users_table` can't be rolled back: db: the migration has no Down function"
 	if !errors.Is(err, db.ErrNoDown) || err.Error() != want || stderr != "" {
 		t.Errorf("migrate:reset printed %q and failed with %v, want %s", stderr, err, want)
 	}
@@ -113,7 +113,7 @@ func TestMigrateResetRevertsEveryMigration(t *testing.T) {
 	}
 }
 
-func TestMigrateRefreshRevertsThenMigratesAndSeeds(t *testing.T) {
+func TestMigrateRefreshRevertsThenMigrates(t *testing.T) {
 	eachNewDatabase(t, func(t *testing.T, databaseURL string) {
 		app := migratedInBatches(t, databaseURL, config.Local, reversibleMigrations)
 		ctx := app.Context(t.Context())

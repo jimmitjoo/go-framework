@@ -35,11 +35,14 @@ type Migration struct {
 	// statements commit implicitly, so a failing migration can leave earlier
 	// DDL statements applied.
 	Run func(ctx context.Context) error
-	// Down, when non-nil, reverts what Run applied, so [Migrator.Rollback],
-	// [Migrator.Reset], and [Migrator.Refresh] can roll the migration back.
-	// Its ctx is bound to a transaction that also removes the migration's
-	// record, as Run's is to the one that adds it. A migration without a Down
-	// still migrates, but rolling it back fails with [ErrNoDown].
+	// Down, when non-nil, reverts what [Migration.Run] applied, so
+	// [Migrator.Rollback], [Migrator.Reset], and [Migrator.Refresh] can roll
+	// the migration back. Its ctx is bound to a transaction that also removes
+	// the migration's record, as Run's is to the one that adds it. On MySQL
+	// and MariaDB, DDL statements commit implicitly, so a failing Down can
+	// leave earlier DDL statements applied while the migration stays
+	// recorded. A migration without a Down still migrates, but rolling it
+	// back fails with [ErrNoDown].
 	Down func(ctx context.Context) error
 	// NoTransaction runs the migration on the connection pool instead of inside
 	// a transaction. Use it for statements that cannot run in a transaction,
@@ -62,7 +65,8 @@ var ErrNoDown = errors.New("db: the migration has no Down function")
 //	ran, err := db.Migrator{DB: conn, Migrations: migrations.All}.Migrate(ctx)
 type Migrator struct {
 	// DB is the target database connection pool. Passing a transaction causes
-	// [Migrator.Migrate] and [Migrator.Fresh] to return an error.
+	// [Migrator.Migrate], [Migrator.Fresh], [Migrator.Rollback],
+	// [Migrator.Reset], and [Migrator.Refresh] to return an error.
 	DB *DB
 	// Migrations lists the application's migrations in any order.
 	Migrations []Migration
@@ -70,7 +74,7 @@ type Migrator struct {
 	// before it runs.
 	Starting func(name string)
 	// RollingBack, when non-nil, is called with each migration's name
-	// immediately before its Down runs.
+	// immediately before its [Migration.Down] runs.
 	RollingBack func(name string)
 	// Schema, when non-nil, is the schema dump that [Migrator.Migrate] and
 	// [Migrator.Fresh] load into a database whose migrations table has no
@@ -236,7 +240,8 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 // Before reverting anything, Rollback checks that each of those migrations
 // is registered and has a Down, and returns an error wrapping [ErrNoDown]
 // for one that has none. If a Down fails, Rollback stops immediately while
-// keeping the later migrations reverted. It holds the same lock as Migrate.
+// keeping the later migrations reverted. It holds the same lock as
+// [Migrator.Migrate]. Negative steps return an error.
 func (m Migrator) Rollback(ctx context.Context, steps int) (int, error) {
 	if steps < 0 {
 		return 0, fmt.Errorf("db: Rollback takes zero or more steps, not %d", steps)
@@ -267,7 +272,8 @@ func (m Migrator) Reset(ctx context.Context) (int, error) {
 // all again in one batch, as [Migrator.Migrate] does. With steps above 0 it
 // reverts and runs again only that many of the most recent migrations. It
 // returns the number reverted and the number that ran, which includes
-// migrations that were pending before the call.
+// migrations that were pending before the call. Negative steps return an
+// error.
 //
 // Refresh never loads [Migrator.Schema], because the migrations it reverts
 // rebuild what they dropped. To rebuild a database from its schema dump, use
@@ -335,7 +341,7 @@ func (m Migrator) rollback(ctx context.Context, steps int) (int, error) {
 		case !ok:
 			return 0, fmt.Errorf("db: the migration `%s` has run but isn't registered, so it can't be rolled back", record.Migration)
 		case migration.Down == nil:
-			return 0, fmt.Errorf("migration `%s` can't be rolled back: %w", record.Migration, ErrNoDown)
+			return 0, fmt.Errorf("db: migration `%s` can't be rolled back: %w", record.Migration, ErrNoDown)
 		}
 		migrations[i] = migration
 	}
