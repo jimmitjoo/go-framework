@@ -822,14 +822,25 @@ func (b *Builder[T]) Decrement(ctx context.Context, column string, by int64) (in
 // models, running hooks, or dispatching events, and returns the number of
 // deleted rows. If T has a DeletedAt field, Delete soft deletes the rows
 // instead: it sets deleted_at, and updated_at when T has it, and leaves the
-// rows in the table. Call [Builder.ForceDelete] to remove them.
+// rows in the table. Call [Builder.ForceDelete] to remove them. A row that is
+// already soft deleted keeps the time it has and isn't counted, even when the
+// query calls [Builder.WithTrashed] or [Builder.OnlyTrashed].
 func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {
 	ctx = b.context(ctx)
 	if !b.schema.softDeletes() {
 		return b.query.Delete(ctx)
 	}
+	at := stampTime(ctx)
+	values := db.Values{b.schema.deletedAt.Column: at}
+	if b.schema.updatedAt != nil {
+		values[b.schema.updatedAt.Column] = at
+	}
+	q := b.scoped()
+	if b.trashed != withoutTrashed {
+		q = b.schema.trashed(q, withoutTrashed)
+	}
 
-	return b.scoped().Update(ctx, b.schema.touched(ctx, db.Values{b.schema.deletedAt.Column: stampTime(ctx)}))
+	return q.Update(ctx, values)
 }
 
 // touched checks the columns of values and returns them with updated_at

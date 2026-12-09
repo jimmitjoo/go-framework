@@ -1165,7 +1165,7 @@ func addDeletedAtToPostsTable(ctx context.Context) error {
 }
 ```
 
-That field is all a model needs. `model.Delete`, `model.Destroy`, and `Delete` on a model query now set `deleted_at` (and `updated_at`) instead of removing the row, and `model.Delete` sets `DeletedAt` on the model you pass it. The [`Deleting` hook](#hooks) and [`Deleted` event](#events) still run. Deleting a model that is already soft deleted returns `*db.NotFoundError`, as deleting a missing row does.
+That field is all a model needs. `model.Delete`, `model.Destroy`, and `Delete` on a model query now set `deleted_at` (and `updated_at`) instead of removing the row, and `model.Delete` sets `DeletedAt` on the model you pass it. The [`Deleting` hook](#hooks) and [`Deleted` event](#events) still run. Deleting a model that is already soft deleted returns `*db.NotFoundError`, as deleting a missing row does. `Delete` on a model query leaves the rows that are already soft deleted as they are, with the time they were deleted, even when the query calls `WithTrashed`.
 
 To check whether a model you hold is soft deleted, call `model.Trashed`:
 

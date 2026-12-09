@@ -666,6 +666,45 @@ func TestQueryWritesOfAModelThatSoftDeletes(t *testing.T) {
 	})
 }
 
+func TestAQuerysDeleteLeavesTrashedRowsAsTheyAre(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		ctx := conn.Context(t.Context())
+		at := *o.beta.DeletedAt
+		later := scopedClock(ctx, at.Add(48*time.Hour))
+		deletedAt := func(n Note) time.Time {
+			t.Helper()
+			fresh, err := model.Fresh(ctx, &n)
+			if err != nil || fresh.DeletedAt == nil {
+				t.Fatalf("%s is %+v (%v), want it trashed", n.Title, fresh, err)
+			}
+			return *fresh.DeletedAt
+		}
+
+		// With the trashed rows in the query, Delete trashes only the others.
+		if n, err := model.Query[Note]().WithTrashed().Where("folder_id", "=", o.inbox.ID).Delete(later); err != nil || n != 2 {
+			t.Errorf("Delete with trashed rows trashed %d notes (%v), want 2", n, err)
+		}
+		if got := deletedAt(o.beta); !got.Equal(at) {
+			t.Errorf("Delete stamped a trashed note again, at %v, want it left at %v", got, at)
+		}
+		if got := deletedAt(o.alpha); !got.Equal(at.Add(48 * time.Hour)) {
+			t.Errorf("Delete trashed a note at %v, want %v", got, at.Add(48*time.Hour))
+		}
+
+		// A query of only trashed rows has none left to trash.
+		if n, err := model.Query[Note]().OnlyTrashed().Delete(later); err != nil || n != 0 {
+			t.Errorf("Delete of only trashed rows trashed %d notes (%v), want none", n, err)
+		}
+		if got := deletedAt(o.gone); !got.Equal(at) {
+			t.Errorf("Delete stamped a trashed note again, at %v, want it left at %v", got, at)
+		}
+		if _, err := model.Find[Note](ctx, o.old.ID); err != nil {
+			t.Errorf("Delete of only trashed rows trashed a live note: %v", err)
+		}
+	})
+}
+
 func TestRelationshipsLeaveOutTrashedModels(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, o := trashable(t, conn)
