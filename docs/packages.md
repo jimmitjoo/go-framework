@@ -437,6 +437,8 @@ app.Migrations(migrations.All...)
 
 Running `migrate` in an application executes package and application migrations together in name order, and `laraveltest.RefreshDatabase` builds them into the test database too. Start each migration's name with the time you created it, as `make:migration` does (for example, `2026_11_11_090000_create_invoices_table`), so it runs after the tables it depends on.
 
+Give each of your package's migrations a [`Down` function](migrations.md#reversing-a-migration) as well. An application can't [roll back](migrations.md#rolling-back-migrations) past a migration without one, and it can't add a `Down` function to a migration it doesn't own.
+
 <a name="seeders"></a>
 ### Seeders
 

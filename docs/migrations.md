@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Generating migrations](#generating-migrations)
 - [Migration structure](#migration-structure)
+    - [Reversing a migration](#reversing-a-migration)
     - [Framework tables](#framework-tables)
     - [Changing a migration that has run](#changing-a-migration-that-has-run)
     - [Running a migration without a transaction](#running-a-migration-without-a-transaction)
@@ -10,6 +11,7 @@
 - [Running migrations](#running-migrations)
     - [Creating a missing database](#creating-a-missing-database)
     - [Checking which migrations have run](#checking-which-migrations-have-run)
+    - [Rolling back migrations](#rolling-back-migrations)
     - [Rebuilding the database](#rebuilding-the-database)
     - [Choosing a connection](#choosing-a-connection)
     - [Running migrations in production](#running-migrations-in-production)
@@ -78,6 +80,46 @@ Laravel runs each migration and its entry in the `migrations` table in a single 
 
 MySQL and MariaDB commit the transaction whenever they run a statement that changes a table (like `CREATE TABLE`), so a failed migration on those databases can leave its earlier statements applied. To avoid half-applied migrations on MySQL and MariaDB, keep each table change in its own migration.
 
+<a name="reversing-a-migration"></a>
+### Reversing a migration
+
+A migration may also say how to undo itself. Its `Down` function reverses what the migration's `Run` function did, which lets you [roll the migration back](#rolling-back-migrations). To generate a migration with a `Down` function, pass `--down` to `make:migration`:
+
+```shell
+laravel make:migration create_posts_table --down
+```
+
+The command names the second function after the first, with `Down` at the end, and for a migration that creates a table it starts the function by dropping that table:
+
+```go
+// database/migrations/2026_11_10_120000_create_posts_table.go
+func createPostsTable(ctx context.Context) error {
+	return schema.Create(ctx, "posts", func(table *schema.Blueprint) {
+		table.ID()
+		table.String("title")
+		table.Timestamps()
+	})
+}
+
+func createPostsTableDown(ctx context.Context) error {
+	return schema.Drop(ctx, "posts")
+}
+```
+
+The migration's entry in `All` names both functions. To make an existing migration reversible, write its `Down` function and add it to the entry yourself:
+
+```go
+// database/migrations/migrations.go
+var All = []db.Migration{
+	{Name: "2026_11_10_120000_create_posts_table", Run: createPostsTable, Down: createPostsTableDown},
+}
+```
+
+`Down` is optional, and a migration without one runs exactly as before. Like `Run`, `Down` runs in a transaction that also removes the migration's row from the `migrations` table, so on PostgreSQL and SQLite a `Down` that fails leaves the migration applied. A migration that sets [`NoTransaction`](#running-a-migration-without-a-transaction) runs its `Down` without a transaction too.
+
+> [!WARNING]
+> A `Down` function that drops a table or a column deletes the data it held, and running the migration again doesn't bring that data back.
+
 <a name="framework-tables"></a>
 ### Framework tables
 
@@ -109,10 +151,12 @@ var All = []db.Migration{
 
 If you'd like to customize one of these tables later (adding an index or a column, for instance), write a new forward migration after it has run.
 
+The helpers only create tables. To [roll back](#rolling-back-migrations) a migration that uses one, give its entry a `Down` function of your own that drops the tables the helper creates, for example with `schema.DropIfExists`.
+
 <a name="changing-a-migration-that-has-run"></a>
 ### Changing a migration that has run
 
-Migrations only run forward: there's no `down` function or rollback command. Rolling back a schema change in production is often unsafe, because dropping tables or columns risks losing live data. To change or undo what an earlier migration did in a live application, write a new migration, like one that drops a column an earlier migration added:
+Rolling back a schema change in production is often unsafe, because dropping tables or columns risks losing live data, and other servers may still run code that expects them. To change or undo what an earlier migration did in a live application, write a new migration rather than [rolling the old one back](#rolling-back-migrations), like one that drops a column an earlier migration added:
 
 ```go
 // database/migrations/2026_11_12_090000_drop_posts_published_at.go
@@ -220,6 +264,42 @@ Migration                                Batch  Status
 
 When `database/migrations` has a migration file that `All` doesn't list (one you added by hand, for example), `migrate:status` warns you about it, because `migrate` won't run it until you add it to `All`.
 
+<a name="rolling-back-migrations"></a>
+### Rolling back migrations
+
+To undo the migrations you just ran, use the `migrate:rollback` command. It rolls back the last batch (every migration that your most recent `migrate` ran) by calling each migration's [`Down` function](#reversing-a-migration), newest first:
+
+```shell
+laravel migrate:rollback
+```
+
+To roll back a set number of migrations instead, whichever batches they ran in, pass `--step`. For example, this command rolls back the last five migrations:
+
+```shell
+laravel migrate:rollback --step=5
+```
+
+A migration that has been rolled back is pending again, so the next `migrate` runs it.
+
+The `migrate:reset` command rolls back every migration your application has run:
+
+```shell
+laravel migrate:reset
+```
+
+The `migrate:refresh` command rolls back every migration and then runs `migrate`, which rebuilds the tables your migrations create while leaving alone any table that no migration created. Like `migrate:fresh`, it accepts `--seed` and `--seeder`, and with `--step` it rolls back and runs again only that many migrations:
+
+```shell
+laravel migrate:refresh
+
+# Roll back and run again the last five migrations, then seed the database...
+laravel migrate:refresh --step=5 --seed
+```
+
+Before these commands roll anything back, they check that every migration they're about to roll back has a `Down` function. If one doesn't, the command fails and names that migration without changing your database. The same is true of a migration that the database has run but `All` no longer lists, such as one that a [schema dump](#squashing-migrations) squashed, since there's no function left to call. In either case, you may add the missing `Down` function, roll back fewer migrations with `--step`, or rebuild the database with [`migrate:fresh`](#rebuilding-the-database), which doesn't need `Down` functions at all. `migrate:refresh` never loads a schema dump.
+
+If a `Down` function fails, the command stops and prints the error. The migrations it had already rolled back stay rolled back, so once you fix the function, run the command again to roll back the rest.
+
 <a name="rebuilding-the-database"></a>
 ### Rebuilding the database
 
@@ -240,7 +320,7 @@ laravel migrate:fresh --seed
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Migrations run on your default database, the one `DATABASE_URL` names, unless you pass `--database` to `migrate`, `migrate:fresh`, or `migrate:status` with the name of [another connection](database.md#using-more-than-one-database), like a reporting database:
+Migrations run on your default database, the one `DATABASE_URL` names, unless you pass `--database` to `migrate`, `migrate:fresh`, `migrate:status`, or one of the [rollback commands](#rolling-back-migrations) with the name of [another connection](database.md#using-more-than-one-database), like a reporting database:
 
 ```shell
 laravel migrate --database reporting
@@ -251,7 +331,7 @@ The migration's `ctx` carries that connection, so the schema builder and `db.Exe
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production
 
-Because migrations can change or drop production data, `migrate` and `migrate:fresh` ask for confirmation whenever `APP_ENV` is `production` or isn't set. Pass `--force` to run without the prompt (in a deploy script, for example). Without `--force`, a deploy script that has no terminal to answer the prompt fails rather than migrating. On a server, run your compiled binary directly rather than `laravel`:
+Because migrations can change or drop production data, `migrate`, `migrate:fresh`, `migrate:rollback`, `migrate:reset`, and `migrate:refresh` ask for confirmation whenever `APP_ENV` is `production` or isn't set. Pass `--force` to run without the prompt (in a deploy script, for example). Without `--force`, a deploy script that has no terminal to answer the prompt fails rather than migrating. On a server, run your compiled binary directly rather than `laravel`:
 
 ```shell
 ./app migrate --force
