@@ -630,6 +630,21 @@ func TestForceDeleteRemovesTheRow(t *testing.T) {
 	})
 }
 
+func TestForceDeleteOfAModelWithoutAnIDRunsNoHooks(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, _ = trashable(t, conn)
+		ctx := conn.Context(t.Context())
+
+		err := model.ForceDelete(ctx, &Note{Title: "Unsaved"})
+		if err == nil || isNotFound(err) || !strings.Contains(err.Error(), "ID is zero") {
+			t.Errorf("force deleting a note without an ID returned %v, want an error that says its ID is zero", err)
+		}
+		if len(noteHooks) != 0 {
+			t.Errorf("force deleting a note without an ID ran the hooks %q, want none", noteHooks)
+		}
+	})
+}
+
 func TestQueryWritesOfAModelThatSoftDeletes(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, o := trashable(t, conn)

@@ -248,8 +248,15 @@ func Restore[T any](ctx context.Context, m *T) error {
 // [ForceDeleted] event, so a listener can tell a removed row from a soft
 // deleted one. For a model without a DeletedAt field, ForceDelete does what
 // [Delete] does, with the extra hook and event.
+//
+// ForceDelete returns an error if m has a zero ID, before it runs a hook, so
+// a ForceDeleting hook that removes a model's files never runs for a model
+// that was never saved.
 func ForceDelete[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("ForceDelete")
+	if err := s.requireID(reflect.ValueOf(m).Elem(), "ForceDelete"); err != nil {
+		return err
+	}
 	remove := func(ctx context.Context) error {
 		if err := s.remove(ctx, reflect.ValueOf(m).Elem()); err != nil {
 			return err
