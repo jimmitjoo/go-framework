@@ -666,6 +666,44 @@ func TestQueryWritesOfAModelThatSoftDeletes(t *testing.T) {
 	})
 }
 
+func TestEachQueryOfAUnionChoosesItsTrashedRows(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, _ = trashable(t, conn)
+		ctx := conn.Context(t.Context())
+		notes := model.Query[Note]()
+
+		for name, test := range map[string]struct {
+			query *model.Builder[Note]
+			want  []string
+		}{
+			"both with trashed": {
+				notes.WithTrashed().Where("stars", ">=", 4).Union(notes.WithTrashed().Where("stars", "<=", 2)),
+				[]string{"Alpha", "Beta", "Gone", "Old"},
+			},
+			"both only trashed": {
+				notes.OnlyTrashed().Where("stars", ">=", 4).UnionAll(notes.OnlyTrashed().Where("stars", "<=", 2)),
+				[]string{"Beta", "Gone"},
+			},
+			"one with trashed": {
+				notes.WithTrashed().Where("stars", ">=", 4).Union(notes.Where("stars", "<=", 2)).OrderBy("title"),
+				[]string{"Alpha", "Beta", "Gone", "Old"},
+			},
+			"one only trashed": {
+				notes.Where("stars", "=", 3).UnionAll(notes.OnlyTrashed().Where("stars", "=", 5)),
+				[]string{"Beta", "Gamma"},
+			},
+		} {
+			got, err := test.query.Get(ctx)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if diff := cmp.Diff(test.want, names(got, noteTitle)); diff != "" {
+				t.Errorf("%s's notes differ (-want +got):\n%s", name, diff)
+			}
+		}
+	})
+}
+
 func TestAQuerysDeleteLeavesTrashedRowsAsTheyAre(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, o := trashable(t, conn)
@@ -1107,6 +1145,12 @@ func TestSoftDeleteMistakesPanic(t *testing.T) {
 		"Restore":         func() { _ = model.Restore(t.Context(), &Desk{ID: 1}) },
 		"Builder.Restore": func() { _, _ = model.Query[Desk]().Restore(t.Context()) },
 		"WithoutTrashed":  func() { model.Unique[Desk]("name").WithoutTrashed() },
+		"WithTrashed after Union": func() {
+			model.Query[Note]().Union(model.Query[Note]()).WithTrashed()
+		},
+		"OnlyTrashed after UnionAll": func() {
+			model.Query[Note]().UnionAll(model.Query[Note]()).OnlyTrashed()
+		},
 		"a Restoring method that isn't the hook's": func() { model.Query[badRestoring]() },
 	} {
 		t.Run(name, func(t *testing.T) {

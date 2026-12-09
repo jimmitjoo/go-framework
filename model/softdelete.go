@@ -30,7 +30,7 @@ func (s *schema) softDeletes() bool {
 // the operation that needs it.
 func (s *schema) requireSoftDeletes(operation string) {
 	if !s.softDeletes() {
-		panic(fmt.Sprintf("model: %s reads or writes deleted_at, but %s doesn't soft delete: add a field DeletedAt *time.Time and the column with table.SoftDeletes()", operation, s.name))
+		panic(fmt.Sprintf("model: `%s` reads or writes `deleted_at`, but %s doesn't soft delete: add a field `DeletedAt *time.Time` and the column with `table.SoftDeletes()`", operation, s.name))
 	}
 }
 
@@ -95,7 +95,9 @@ func anyRow[T any]() *Builder[T] {
 //
 // Inside the clauses of [Builder.WithQuery], [Builder.WhereHas], and the
 // other relationship methods, it includes the soft deleted related models.
-// WithTrashed panics if T has no DeletedAt field.
+// Each query of a union chooses its own rows, so call WithTrashed on the
+// queries before [Builder.Union] combines them. WithTrashed panics if T has
+// no DeletedAt field, or if it's called after Union or UnionAll.
 func (b *Builder[T]) WithTrashed() *Builder[T] {
 	return b.reading(withTrashed, "WithTrashed")
 }
@@ -104,13 +106,17 @@ func (b *Builder[T]) WithTrashed() *Builder[T] {
 //
 //	trashed, err := model.Query[Post]().OnlyTrashed().Latest("deleted_at").Get(ctx)
 //
-// OnlyTrashed panics if T has no DeletedAt field.
+// OnlyTrashed panics if T has no DeletedAt field, or if it's called after
+// [Builder.Union] or [Builder.UnionAll], as [Builder.WithTrashed] does.
 func (b *Builder[T]) OnlyTrashed() *Builder[T] {
 	return b.reading(onlyTrashed, "OnlyTrashed")
 }
 
 func (b *Builder[T]) reading(mode trashedMode, operation string) *Builder[T] {
 	b.schema.requireSoftDeletes(operation)
+	if b.unioned {
+		panic(fmt.Sprintf("model: `%s` was called after `Union`, where it can't reach the queries the union combines: call `%[1]s` on each query of %s before combining them", operation, b.schema.name))
+	}
 	c := *b
 	c.trashed = mode
 

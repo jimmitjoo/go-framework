@@ -1197,6 +1197,8 @@ all, err := model.Query[models.Post]().WithTrashed().Get(r)
 trashed, err := model.Query[models.Post]().OnlyTrashed().Latest("deleted_at").Get(r)
 ```
 
+Each query of a `Union` chooses its own rows, so call `WithTrashed` or `OnlyTrashed` on the queries before you combine them. Calling either after `Union` panics, because it could no longer reach the queries inside the union.
+
 Both also work inside the clauses of a relationship method, where they choose which related models to read:
 
 ```go
