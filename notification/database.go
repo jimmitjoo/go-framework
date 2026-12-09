@@ -11,7 +11,6 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/internal/scope"
 	"go.laravel.com/model"
-	"go.laravel.com/schema"
 )
 
 const (
@@ -42,7 +41,7 @@ func (m DatabaseMessage) JSON[T any]() (T, error) {
 // DatabaseRoute identifies the model that owns a stored notification by its
 // morph name and key.
 type DatabaseRoute struct {
-	// Type is the model's morph name, as model.MorphName returns it.
+	// Type is the model's morph name, as [model.MorphName] returns it.
 	Type string `json:"type"`
 	// ID is the model's key in text form.
 	ID string `json:"id"`
@@ -118,9 +117,12 @@ type DatabaseNotification struct {
 	Data db.JSON[jsontext.Value] `json:"data"`
 	// ReadAt is when the notification was marked as read, or nil while it's
 	// unread.
-	ReadAt    *time.Time `json:"read_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ReadAt *time.Time `json:"read_at"`
+	// CreatedAt is when the notification was stored.
+	CreatedAt time.Time `json:"created_at"`
+	// UpdatedAt is when the notification was last saved, such as when it was
+	// marked as read.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TableName returns "notifications".
@@ -155,7 +157,13 @@ func decode[T any](data jsontext.Value) (T, error) {
 //	count, err := notification.For(&user).Scope(notification.Unread).Count(r)
 //	deleted, err := notification.For(&user).Scope(notification.Read).Delete(r)
 //
-// For panics if notifiable isn't a model.
+// Any additional clauses chain onto the notifiable's filter with AND, so wrap
+// OR conditions in [model.Builder.WhereGroup]. Without the group, an OR
+// clause also matches the notifications of other notifiables.
+//
+// For panics if notifiable is a value that isn't a model. For a nil
+// notifiable, or a model that has no key yet, the query filters on an empty
+// type and key.
 func For(notifiable any) *model.Builder[DatabaseNotification] {
 	route := databaseRoute(notifiable)
 
@@ -176,8 +184,8 @@ func Read(q *model.Builder[DatabaseNotification]) *model.Builder[DatabaseNotific
 	return q.WhereNotNull("read_at")
 }
 
-// MarkAsRead sets n's ReadAt to now and saves it. It does nothing for a
-// notification that's already read, which keeps the time it was first read.
+// MarkAsRead sets n's ReadAt to now and saves it. It does nothing when n's
+// ReadAt is already set, which keeps the time that n carries.
 func MarkAsRead(ctx context.Context, n *DatabaseNotification) error {
 	if n.Read() {
 		return nil
@@ -197,27 +205,8 @@ func MarkAsUnread(ctx context.Context, n *DatabaseNotification) error {
 }
 
 // MarkAllAsRead marks every unread notification of notifiable as read with
-// one query and returns how many it marked. It panics if notifiable isn't a
-// model.
+// one query and returns how many it marked. It panics if notifiable is a
+// value that isn't a model, as [For] does.
 func MarkAllAsRead(ctx context.Context, notifiable any) (int64, error) {
 	return For(notifiable).Scope(Unread).Update(ctx, db.Values{"read_at": stampTime(ctx)})
-}
-
-// CreateTable creates the notifications table that the database channel
-// stores notifications in. Register it directly in
-// database/migrations/migrations.go:
-//
-//	{Name: "2026_01_01_000000_create_notifications_table", Run: notification.CreateTable}
-//
-// The table's notifiable_id column holds integer keys. For models with UUID
-// or ULID keys, write the migration yourself with UUIDMorphs or ULIDMorphs.
-func CreateTable(ctx context.Context) error {
-	return schema.Create(ctx, tableName, func(table *schema.Blueprint) {
-		table.UUID("id").Primary()
-		table.String("type")
-		table.Morphs("notifiable")
-		table.JSON("data")
-		table.Timestamp("read_at").Nullable()
-		table.Timestamps()
-	})
 }
