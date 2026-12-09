@@ -10,6 +10,13 @@
     - [Queueing notifications](#queueing-notifications)
     - [On-demand notifications](#on-demand-notifications)
 - [Choosing channels for each notifiable](#choosing-channels)
+- [Database notifications](#database-notifications)
+    - [The notifications table](#the-notifications-table)
+    - [Storing notifications](#storing-notifications)
+    - [Reading notifications](#reading-notifications)
+    - [Marking notifications as read](#marking-notifications-as-read)
+- [Broadcast notifications](#broadcast-notifications)
+    - [Listening for notifications](#listening-for-notifications)
 - [Package channels](#package-channels)
     - [Sending through a package channel](#sending-through-a-package-channel)
     - [Writing a channel](#writing-a-channel)
@@ -20,14 +27,14 @@
 
 When a customer pays an invoice, you might email them, send a text message, and post the payment to their team's Slack channel. A notification describes that event once and builds a message for each channel, and Laravel delivers those messages to every user or team you specify.
 
-Laravel delivers notifications over email, SMS, Slack, and [package channels](#package-channels) like Discord. Email uses [mail](mail.md) and text messages use [SMS](sms.md). Both channels use the configuration and queues from those guides, so configure each channel you plan to use first.
+Laravel delivers notifications over email, SMS, Slack, and [package channels](#package-channels) like Discord. It can also [store them in your database](#database-notifications) for a list in your application's interface, and [broadcast them](#broadcast-notifications) to the user's browser. Email uses [mail](mail.md) and text messages use [SMS](sms.md). Both channels use the configuration and queues from those guides, so configure each channel you plan to use first.
 
 Keep notifications short and informational. To send one email with its own layout and attachments (like an order receipt), send a [mailable](mail.md) directly.
 
 <a name="writing-notifications"></a>
 ## Writing notifications
 
-A notification is a type that holds the data its messages need. Its `Messages` method returns a `notification.Messages`, which holds the email in its `Mail` field and the messages for every other channel (a text message, for example) in its `Channels` field. You may keep your notifications in a package like `app/notifications`, one file for each.
+A notification is a type that holds the data its messages need. Its `Messages` method returns a `notification.Messages`, which holds the email in its `Mail` field, the data to [store](#database-notifications) and to [broadcast](#broadcast-notifications) in its `Database` and `Broadcast` fields, and the messages for every other channel (a text message, for example) in its `Channels` field. You may keep your notifications in a package like `app/notifications`, one file for each.
 
 For example, suppose your application has an `Invoice` [model](models.md) and an `InvoicePaidEmail` [mailable](#mail-messages). This notification alerts a user when their invoice is paid:
 
@@ -171,6 +178,8 @@ When one of these methods returns its zero value (like an empty phone number), t
 
 A notifiable needs a method for every channel its notifications build. If `User` had no `SMSNumber` method, sending `InvoicePaid`, which builds a text message, would panic and name the interface to implement, here `sms.Notifiable`.
 
+The [database channel](#database-notifications) needs no method, since every model can own stored notifications, and the [broadcast channel](#broadcast-notifications) reads the notifiable's `BroadcastChannel` method.
+
 <a name="sending-notifications"></a>
 ## Sending notifications
 
@@ -228,7 +237,7 @@ err := notification.OnQueue("notifications").
 
 `Queue` builds and renders every message right away, so a template error queues nothing. Then it dispatches one job for each notifiable and channel, as [queued mail](mail.md#queueing-mail) and [queued SMS](sms.md#queueing-messages) do. Three users and two channels make six jobs, and a failed text message retries only that text message, never the email.
 
-Without `OnConnection` and `OnQueue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue.
+Without `OnConnection` and `OnQueue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and database, broadcast, Slack, and package channel jobs use the default connection and queue.
 
 If you queue a notification inside a [database transaction](database.md#transactions), passing the transaction's `ctx`, Laravel waits to dispatch the jobs until the transaction commits. If the transaction rolls back, the queued notifications are discarded so users are never notified about changes that were not saved. `Send` doesn't wait for the commit, so queue the notifications you send inside a transaction.
 
@@ -246,7 +255,7 @@ ops := notification.Routes{
 err := notification.Send(ctx, notifications.ImportFinished{Rows: count}, ops)
 ```
 
-Use a `mail.Address` for `"mail"`, a phone number string for `"sms"`, and a `slack.Route` for `"slack"`. Laravel skips each channel that the routes don't name. A notification that you send on demand takes `notification.Routes` as its `Messages` argument:
+Use a `mail.Address` for `"mail"`, a phone number string for `"sms"`, a `slack.Route` for `"slack"`, and a `broadcast.Channel` for `"broadcast"`. Stored notifications belong to a model, so on-demand notifications skip the database channel unless the routes name the model with a `notification.DatabaseRoute` for `"database"`. Laravel skips each channel that the routes don't name. A notification that you send on demand takes `notification.Routes` as its `Messages` argument:
 
 ```go
 func (n ImportFinished) Messages(ops notification.Routes) (notification.Messages, error) {
@@ -278,6 +287,193 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 ```
 
 In this example, every user gets the email, and only users who turned on text alerts get a text, and only for invoices of $100 or more.
+
+<a name="database-notifications"></a>
+## Database notifications
+
+The database channel stores a notification in a table, so your application can show it later, like the list behind a bell icon with a count of unread notifications. Each row holds the notification's type, the model it belongs to, and a JSON object with the data your interface needs.
+
+<a name="the-notifications-table"></a>
+### The notifications table
+
+Create the table with `notification.CreateTable`, which you register as a [migration](migrations.md#framework-tables) in `database/migrations/migrations.go`, and run `laravel migrate`:
+
+```go
+{Name: "2026_01_01_000000_create_notifications_table", Run: notification.CreateTable},
+```
+
+The table has the columns of Laravel's `notifications` table: a UUID `id`, `type`, `notifiable_type`, `notifiable_id`, `data`, `read_at`, and the timestamps. `CreateTable` makes `notifiable_id` an integer column. If your notifiable models have UUID or ULID keys, write the migration yourself with `UUIDMorphs` or `ULIDMorphs`:
+
+```go
+func CreateNotificationsTable(ctx context.Context) error {
+	return schema.Create(ctx, "notifications", func(table *schema.Blueprint) {
+		table.UUID("id").Primary()
+		table.String("type")
+		table.UUIDMorphs("notifiable")
+		table.JSON("data")
+		table.Timestamp("read_at").Nullable()
+		table.Timestamps()
+	})
+}
+```
+
+<a name="storing-notifications"></a>
+### Storing notifications
+
+To store a notification, set the `Database` field of its messages to the data to keep. The value must encode as a JSON object, as a struct with `json` tags or a map does:
+
+```go
+type InvoicePaidData struct {
+	InvoiceID int64 `json:"invoice_id"`
+	Amount    int64 `json:"amount"`
+}
+
+func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+	return notification.Messages{
+		Mail:     mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID},
+		Database: InvoicePaidData{InvoiceID: n.Invoice.ID, Amount: n.Invoice.Total},
+	}, nil
+}
+```
+
+Any saved model can receive a stored notification, with no method to implement. Laravel stores the model's [morph name](model-relationships.md) and key in `notifiable_type` and `notifiable_id`, and panics if the notifiable isn't a model. Store what the interface shows (IDs, names, and amounts), not whole models, since the row keeps the data as it was when the notification was sent.
+
+The `type` column holds the notification's Go type name, here `InvoicePaid`. Renaming the type would leave older rows with the old name, so give the notification a `NotificationType` method when you'd like a name that doesn't follow the code:
+
+```go
+func (InvoicePaid) NotificationType() string {
+	return "invoice.paid"
+}
+```
+
+`notification.Send` stores the row on the database connection that its `ctx` carries, so inside a [transaction](database.md#transactions) the row is saved or rolled back with your other changes. `notification.Queue` stores it from a queue worker, and a job that runs twice stores the notification once.
+
+<a name="reading-notifications"></a>
+### Reading notifications
+
+A stored notification is a `notification.DatabaseNotification`, which is a [model](models.md). `notification.For` returns a model query for one notifiable's notifications, which you may order, filter, and [paginate](pagination.md) like any other:
+
+```go
+func Index(r *web.Request) *web.Response {
+	user := auth.User[models.User](r)
+
+	stored, err := notification.For(user).Latest("created_at").Paginate(r, r.Page(20))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(stored)
+}
+```
+
+The `notification.Unread` and `notification.Read` scopes keep the notifications that are unread or read. For example, this counts the unread notifications for the bell icon:
+
+```go
+count, err := notification.For(user).Scope(notification.Unread).Count(r)
+```
+
+A `DatabaseNotification` has the fields `ID`, `Type`, `Data`, `ReadAt`, `CreatedAt`, and `UpdatedAt`, and encodes to JSON with its data as an object. Its `JSON` method decodes the data into a type of yours:
+
+```go
+for _, n := range stored.Items() {
+	if n.Type == "InvoicePaid" {
+		data, err := n.JSON[notifications.InvoicePaidData]()
+		// ...
+	}
+}
+```
+
+The `data` column is a [JSON column](queries.md#json-columns), so a query may filter on a field inside it, like `notification.For(user).WhereEq("data->invoice_id", invoice.ID)`.
+
+The clauses you add join the notifiable's filter with `AND`. If you add an `OR` clause, wrap the alternatives in `WhereGroup`, or the query also matches other users' notifications:
+
+```go
+stored, err := notification.For(user).WhereGroup(func(q *model.Builder[notification.DatabaseNotification]) *model.Builder[notification.DatabaseNotification] {
+	return q.WhereEq("type", "InvoicePaid").OrWhereEq("type", "TrialEnding")
+}).Get(r)
+```
+
+<a name="marking-notifications-as-read"></a>
+### Marking notifications as read
+
+`notification.MarkAsRead` sets a notification's `ReadAt` to now and saves it. Find the notification through `notification.For`, so a user can only reach their own, and another user's ID responds with a `404`:
+
+```go
+func Read(r *web.Request) *web.Response {
+	user := auth.User[models.User](r)
+
+	stored, err := notification.For(user).Find(r, r.PathValue("notification"))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := notification.MarkAsRead(r, &stored); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+```
+
+`notification.MarkAsUnread` clears `ReadAt` again, and `notification.MarkAllAsRead` marks every unread notification of a notifiable with a single query, returning how many it marked:
+
+```go
+marked, err := notification.MarkAllAsRead(r, user)
+```
+
+To delete notifications, use the model functions: `model.Delete(r, &stored)` for one, or a query's `Delete` for several, like every notification a user has read:
+
+```go
+deleted, err := notification.For(user).Scope(notification.Read).Delete(r)
+```
+
+<a name="broadcast-notifications"></a>
+## Broadcast notifications
+
+The broadcast channel pushes a notification to the user's browser over [WebSockets](broadcasting.md), so a new notification appears without reloading the page. Configure [broadcasting](broadcasting.md#configuration) first. Then set the `Broadcast` field of the notification's messages to the payload, which must encode as a JSON object. A notification that is also stored usually broadcasts the same data:
+
+```go
+func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+	data := InvoicePaidData{InvoiceID: n.Invoice.ID, Amount: n.Invoice.Total}
+
+	return notification.Messages{Database: data, Broadcast: data}, nil
+}
+```
+
+The notifiable names the channel it listens on with a `BroadcastChannel` method, usually a private channel of its own:
+
+```go
+// models/user.go
+func (u User) BroadcastChannel() broadcast.Channel {
+	return broadcast.Private(fmt.Sprintf("users.%d", u.ID))
+}
+```
+
+Since the channel is private, [authorize its subscriptions](broadcasting.md#authorizing-subscriptions) in `routes/channels.go`, so each user hears only their own notifications:
+
+```go
+channel.Private("users.{user}", func(r *web.Request, user *models.User) (bool, error) {
+	return strconv.FormatInt(user.ID, 10) == r.PathValue("user"), nil
+})
+```
+
+Subscribers receive the payload's fields along with the notification's `id` and `type`, which replace any payload fields with those names. When the notification is also stored, the `id` is the stored notification's ID, so the browser can mark it as read. `notification.Send` publishes immediately, and `notification.Queue` publishes from a queue worker.
+
+<a name="listening-for-notifications"></a>
+### Listening for notifications
+
+Broadcast notifications arrive under the event name that Laravel Echo's notification helpers listen for (`notification.BroadcastEvent`), so with [Echo installed](broadcasting.md#installing-echo), `useEchoNotification` receives them:
+
+```js
+import { useEchoNotification } from '@laravel/echo-react';
+
+export function Bell({ user }) {
+    useEchoNotification(`users.${user.id}`, (notification) => {
+        console.log(notification.type, notification.invoice_id);
+    });
+
+    // ...
+}
+```
 
 <a name="package-channels"></a>
 ## Package channels
@@ -438,7 +634,7 @@ sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.Invoi
 })
 ```
 
-`Mail` is `nil` when the notifiable received no email. For every other channel, `Message` returns the message the notifiable received, and `false` when the channel was skipped. For example, Taylor above has no phone number, so no text message was sent. For a customer with one, check the text:
+`Mail` is `nil` when the notifiable received no email. For a package channel, `Message` returns the message the notifiable received, and `false` when the channel was skipped. For example, Taylor above has no phone number, so no text message was sent. For a customer with one, check the text:
 
 ```go
 sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
@@ -464,6 +660,19 @@ sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.Invoi
 })
 ```
 
+The `Database` and `Broadcast` fields hold what the notification would have stored and broadcast, or `nil`. While the fake is active, nothing is written to the notifications table and nothing is broadcast:
+
+```go
+sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+	if paid.Database == nil || paid.Broadcast == nil {
+		return false
+	}
+	data, err := paid.Database.JSON[notifications.InvoicePaidData]()
+
+	return err == nil && data.InvoiceID == invoice.ID && paid.Database.Type == "InvoicePaid"
+})
+```
+
 The fake's assertions take the notification's type. `AssertSent` and `AssertSentTo` also take optional functions that receive each `notificationtest.Sent`, and when you pass one, Go infers the type from it, as the examples above do. Without one, name the type: `sent.AssertSentTo[notifications.InvoicePaid](&customer)`. The fake has these assertions:
 
 | Method | Asserts or returns |
@@ -478,4 +687,4 @@ The fake's assertions take the notification's type. `AssertSent` and `AssertSent
 
 The fake tells notifiables apart by their address and routes, so the test's own `customer` matches the user that the handler loaded. It records a queued notification in place of queueing it, so the test needs no worker, and a notification queued inside a transaction is recorded when the transaction commits. Use the `Queued` field to tell sent and queued notifications apart.
 
-While the notification fake is active, notifications don't reach the [mail fake](mail.md#testing) or [SMS fake](sms.md#testing). Without it, those fakes record notification messages alongside your other email and text messages.
+While the notification fake is active, notifications don't reach the [mail fake](mail.md#testing), [SMS fake](sms.md#testing), or [broadcast fake](broadcasting.md#testing). Without it, those fakes record notification messages alongside your other email, text messages, and broadcasts, and stored notifications are rows you can check with `client.AssertDatabaseHas("notifications", ...)`.

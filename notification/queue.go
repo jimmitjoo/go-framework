@@ -10,8 +10,8 @@ import (
 	"go.laravel.com/mail"
 )
 
-// QueuedMessage carries a serialized package-channel notification and its
-// queue placement.
+// QueuedMessage carries a serialized database, broadcast, or package-channel
+// notification and its queue placement.
 type QueuedMessage struct {
 	// Channel names the registered [Channel] that delivers the message.
 	Channel string
@@ -29,8 +29,8 @@ type QueuedMessage struct {
 	Delay time.Duration
 }
 
-// QueueFunc pushes a package-channel delivery onto the queue. Pass one in
-// [Options.Queue].
+// QueueFunc pushes a database, broadcast, or package-channel delivery onto
+// the queue. Pass one in [Options.Queue].
 type QueueFunc func(ctx context.Context, message QueuedMessage) error
 
 // OnConnection returns a copy of n whose [Notifier.Queue] pushes jobs to the
@@ -60,8 +60,8 @@ func (n *Notifier) Delay(d time.Duration) *Notifier {
 	return &c
 }
 
-// Deliver decodes data and sends a queued package-channel notification through
-// the registered [Channel] named channel. Queue workers call Deliver when
+// Deliver decodes data and sends a queued database, broadcast, or
+// package-channel notification through the [Channel] named channel. Queue workers call Deliver when
 // processing jobs created by [Notifier.Queue].
 //
 // Deliver returns an error if no channel matches channel, if data cannot be

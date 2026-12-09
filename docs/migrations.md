@@ -103,6 +103,7 @@ var All = []db.Migration{
 | --- | --- |
 | `cache.CreateTables` | The [cache store's](cache.md#the-database-store) `cache` and `cache_locks` tables |
 | `feature.CreateTable` | The [feature flag store's](feature-flags.md#the-features-table) `features` table |
+| `notification.CreateTable` | The [database notification channel's](notifications.md#the-notifications-table) `notifications` table |
 | `queue.CreateTables` | The [queue's](queues.md#the-jobs-table) `jobs`, `failed_jobs`, `job_batches`, and `job_batch_jobs` tables |
 | `session.CreateTable` | The [session driver's](session.md#the-database-session-table) `sessions` table |
 | `workflow.CreateTables` | The [workflow store's](workflows.md#the-workflow-tables) five `workflow_*` tables |
