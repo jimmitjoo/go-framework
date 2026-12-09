@@ -100,12 +100,14 @@ type TwoFactorAuthenticatable interface {
 }
 
 // TwoFactorSetup is what a user needs to add their account to an
-// authenticator app. Show it to the user only, and keep it out of logs: it
-// holds the secret.
+// authenticator app, as [EnableTwoFactor] returns it. Show it to the user
+// only, and keep it out of logs: it holds the secret, and formatting or
+// logging the value prints it.
 type TwoFactorSetup struct {
 	// Secret is the base32 secret, for users who type it into their app.
 	Secret string
-	// URL is the otpauth:// URL to show as a QR code for the app to scan.
+	// URL is the otpauth:// URL to show as a QR code for the app to scan, as
+	// [totp.URL] builds it.
 	URL string
 }
 
@@ -116,8 +118,9 @@ type TwoFactorSetup struct {
 // finishes it.
 //
 // Browser requests redirect to the route named "two-factor.login" when one is
-// registered. Requests expecting JSON, and applications without that route,
-// receive HTTP 409 Conflict, and the JSON body has two_factor set to true.
+// registered, and receive an HTTP 409 Conflict error page otherwise. Requests
+// expecting JSON receive HTTP 409 Conflict with two_factor set to true in the
+// body.
 var ErrTwoFactorRequired error = twoFactorRequired{}
 
 type twoFactorRequired struct{}
@@ -197,8 +200,9 @@ func EnableTwoFactor(r *web.Request, account string) (TwoFactorSetup, error) {
 // authentication code is invalid." on the code field. Attempts are throttled
 // like [VerifyTwoFactor]. ConfirmTwoFactor returns [ErrTwoFactorNotEnabled]
 // when the user has no secret to confirm, [ErrTwoFactorAlreadyEnabled] when
-// two-factor authentication is on already, and [ErrUnauthenticated] for a
-// guest.
+// two-factor authentication is on already, [ErrUnauthenticated] for a guest,
+// and an error on routes without [Session]. It doesn't ask for a confirmed
+// password. ConfirmTwoFactor panics if r has no authentication guard.
 func ConfirmTwoFactor(r *web.Request, code string) ([]string, error) {
 	return currentOf(r.Context()).confirmTwoFactor(r.Context(), code)
 }
@@ -207,7 +211,9 @@ func ConfirmTwoFactor(r *web.Request, code string) ([]string, error) {
 // with eight new ones and returns them, so the old codes stop working. Like
 // [EnableTwoFactor], it needs a recently confirmed password, and returns
 // [ErrPasswordConfirmationRequired] without one. It returns
-// [ErrTwoFactorNotEnabled] when two-factor authentication is not on.
+// [ErrTwoFactorNotEnabled] when two-factor authentication is not on,
+// [ErrUnauthenticated] for a guest, and an error on routes without [Session].
+// RegenerateRecoveryCodes panics if r has no authentication guard.
 func RegenerateRecoveryCodes(r *web.Request) ([]string, error) {
 	return currentOf(r.Context()).regenerateRecoveryCodes(r.Context())
 }
@@ -216,7 +222,9 @@ func RegenerateRecoveryCodes(r *web.Request) ([]string, error) {
 // user and removes their secret and recovery codes, so the password alone
 // logs them in again. Like [EnableTwoFactor], it needs a recently confirmed
 // password, and returns [ErrPasswordConfirmationRequired] without one. It does
-// nothing for a user whose two-factor authentication is off.
+// nothing for a user whose two-factor authentication is off. It returns
+// [ErrUnauthenticated] for a guest and an error on routes without [Session],
+// and panics if r has no authentication guard.
 func DisableTwoFactor(r *web.Request) error {
 	return currentOf(r.Context()).disableTwoFactor(r.Context())
 }
@@ -243,8 +251,8 @@ func TwoFactorPending(r *web.Request) bool {
 	return currentOf(r.Context()).twoFactorPending(r.Context())
 }
 
-// VerifyTwoFactor finishes the login that [Attempt] started when it returned
-// [ErrTwoFactorRequired]: it checks code, from the user's authenticator app,
+// VerifyTwoFactor finishes the login that [Attempt] or [LoginWithTwoFactor]
+// started when it returned [ErrTwoFactorRequired]: it checks code, from the user's authenticator app,
 // and logs the user in, remembering them if the login asked to. Call it in
 // the handler that the "two-factor.login" page submits to:
 //
@@ -304,7 +312,9 @@ func twoFactorOf[U Authenticatable](user *U) (TwoFactor, bool) {
 // loginOrChallenge logs the user in, or starts the two-factor challenge when
 // their account has it on.
 func (g *guard[U]) loginOrChallenge(ctx context.Context, user *U, remember bool) error {
-	if err := g.requireSession("Login"); err != nil {
+	// Attempt has checked for a session by now, so only LoginWithTwoFactor
+	// can fail here.
+	if err := g.requireSession("LoginWithTwoFactor"); err != nil {
 		return err
 	}
 	if state, ok := twoFactorOf(user); !ok || !state.Enabled() {
