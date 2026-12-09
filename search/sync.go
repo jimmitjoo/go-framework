@@ -40,10 +40,12 @@ const (
 	created write = iota
 	updated
 	deleted
+	restored
 )
 
 // eventOf returns the index of the model whose model.Created, model.Updated,
-// or model.Deleted event has the type t, and which of them it is.
+// model.Deleted, or model.Restored event has the type t, and which of them
+// it is.
 func (s *Searcher) eventOf(t reflect.Type) (*index, write, bool) {
 	if t.Kind() != reflect.Struct || t.PkgPath() != modelPackage {
 		return nil, 0, false
@@ -63,13 +65,17 @@ func (s *Searcher) eventOf(t reflect.Type) (*index, write, bool) {
 		return ix, updated, true
 	case strings.HasPrefix(name, "Deleted["):
 		return ix, deleted, true
+	case strings.HasPrefix(name, "Restored["):
+		return ix, restored, true
 	}
 
 	return nil, 0, false
 }
 
 // Listener returns the listener that syncs each searchable model's index
-// after model.Create, model.Update, model.Save, and model.Delete commit.
+// after model.Create, model.Update, model.Save, model.Delete, and
+// model.Restore commit. A soft deleted model leaves its index, and comes back
+// when it's restored, unless the model's SearchIndexed calls WithTrashed.
 // laravel.New registers it. A failed sync doesn't fail the write, whose row
 // is already saved: the listener reports the error to the application that
 // the context carries, or logs it, and the event's other listeners run.
@@ -251,7 +257,9 @@ func (s *Searcher) apply(ctx context.Context, ix *index, keys []any) error {
 }
 
 // read returns the rows with keys that the index holds, as a []T: through
-// the model's SearchIndexed, with its eager loads, when it has one.
+// the model's SearchIndexed, with its eager loads, when it has one. Either
+// way, it leaves out the soft deleted rows, unless SearchIndexed asks for
+// them.
 func (ix *index) read(ctx context.Context, keys []any) (reflect.Value, error) {
 	if ix.indexed != nil {
 		return hooks.ModelRows(ctx, ix.Model, "SearchIndexed", ix.keyColumn(), keys)

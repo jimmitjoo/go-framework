@@ -253,8 +253,8 @@ func documentOf(mt reflect.Type) reflect.Type {
 	return mt.Out(0)
 }
 
-// modelPackage is the path of package model, whose Created, Updated, and
-// Deleted events syncing listens to.
+// modelPackage is the path of package model, whose Created, Updated,
+// Deleted, and Restored events syncing listens to.
 var modelPackage = reflect.TypeFor[model.Change]().PkgPath()
 
 // takesUpdated reports whether the method type mt, with its receiver,
@@ -346,7 +346,8 @@ type Result struct {
 
 // Import sends every row of the model named model, such as models.Post or
 // Post, that the model's SearchIndexed returns to its index, 500 rows at a
-// time. With fresh, it removes every document from the index first. With
+// time. It leaves out the soft deleted rows of a model with a DeletedAt
+// field, unless SearchIndexed calls WithTrashed or OnlyTrashed. With fresh, it removes every document from the index first. With
 // SEARCH_QUEUE, Import queues a job for each 500 rows instead. It does
 // nothing on the discard engine, which keeps nothing. For a model that
 // Laravel embeds, Import embeds every row, and on the database engine, that's
@@ -370,6 +371,8 @@ func (s *Searcher) Import(ctx context.Context, model string, fresh bool) (Result
 	rows := db.Table(ix.table)
 	if ix.indexed != nil {
 		rows = ix.indexed(rows)
+	} else {
+		rows = hooks.ModelWithoutTrashed(ix.Model, rows)
 	}
 	err = ix.eachChunk(ctx, rows.Reselect(ix.keyColumn()), func(keys []any) error {
 		imported.Rows += len(keys)

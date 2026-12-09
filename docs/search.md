@@ -278,6 +278,14 @@ func (Post) SearchIndexed(q *model.Builder[Post]) *model.Builder[Post] {
 
 Because `SearchIndexed` uses an ordinary model query, it supports any condition as well as eager loading with `With`.
 
+A model that [soft deletes](models.md#soft-deleting) keeps its soft deleted rows out of search, with or without a `SearchIndexed` method. To keep them searchable (for example, in an admin panel that lists deleted posts), call `WithTrashed` in `SearchIndexed`:
+
+```go
+func (Post) SearchIndexed(q *model.Builder[Post]) *model.Builder[Post] {
+	return q.WithTrashed()
+}
+```
+
 <a name="searching"></a>
 ## Searching
 
@@ -670,11 +678,11 @@ MEILISEARCH_EMBEDDER=posts
 <a name="keeping-the-index-in-sync"></a>
 ## Keeping the index in sync
 
-Whenever your application calls `model.Create`, `model.Update`, `model.Save`, or `model.Delete` on a searchable model, Laravel syncs the row after the write's [database transaction](database.md#transactions) commits. If a transaction rolls back, nothing syncs.
+Whenever your application calls `model.Create`, `model.Update`, `model.Save`, `model.Delete`, or `model.Restore` on a searchable model, Laravel syncs the row after the write's [database transaction](database.md#transactions) commits. If a transaction rolls back, nothing syncs.
 
 Typesense and Turbopuffer reflect a synced write as soon as it returns. Meilisearch applies writes asynchronously in the background, so a new or updated post may take a moment to appear in search results after `model.Create` or `model.Update` returns.
 
-Each sync re-reads the row through [`SearchIndexed`](#choosing-which-rows-are-searchable). If `SearchIndexed` still returns the row, Laravel sends its tagged fields to the index. If it doesn't (for example, when a post is unpublished or deleted), Laravel removes the row from the index.
+Each sync re-reads the row through [`SearchIndexed`](#choosing-which-rows-are-searchable). If `SearchIndexed` still returns the row, Laravel sends its tagged fields to the index. If it doesn't (for example, when a post is unpublished or deleted), Laravel removes the row from the index. A [soft deleted](models.md#soft-deleting) post is removed from the index too, and `model.Restore` puts it back.
 
 A model with only search tags syncs on an update only when a tagged field changed, so calling `model.Increment(r, &post, "views", 1)` on every page view skips syncing. A model that defines `SearchIndexed` or `SearchEmbeddingInput` syncs on every update, because an update to any column could change whether the row belongs in the index or what it contains. To name the columns that trigger a sync instead, define `SearchNeedsReindex`:
 
@@ -780,7 +788,7 @@ Because `search.Muted` returns a derived context without modifying `ctx`, any la
 <a name="importing-and-flushing"></a>
 ### Importing and flushing
 
-When you make an existing model searchable or change its tags, run `search:import` with the model's name (`Post` or `models.Post`) to upsert every row returned by `SearchIndexed` in chunks of 500, updating existing documents in place. When `SEARCH_QUEUE=true`, Laravel queues one job per 500 rows instead. Pass `--fresh` to clear the index first (for example, to remove stale documents that no longer match `SearchIndexed`):
+When you make an existing model searchable or change its tags, run `search:import` with the model's name (`Post` or `models.Post`) to upsert every row returned by `SearchIndexed` in chunks of 500, updating existing documents in place. Soft deleted rows aren't imported. When `SEARCH_QUEUE=true`, Laravel queues one job per 500 rows instead. Pass `--fresh` to clear the index first (for example, to remove stale documents that no longer match `SearchIndexed`):
 
 ```shell
 laravel search:import Post
