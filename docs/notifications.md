@@ -255,7 +255,7 @@ ops := notification.Routes{
 err := notification.Send(ctx, notifications.ImportFinished{Rows: count}, ops)
 ```
 
-Use a `mail.Address` for `"mail"`, a phone number string for `"sms"`, a `slack.Route` for `"slack"`, and a `broadcast.Channel` for `"broadcast"`. Stored notifications belong to a model, so on-demand notifications skip the database channel. Laravel skips each channel that the routes don't name. A notification that you send on demand takes `notification.Routes` as its `Messages` argument:
+Use a `mail.Address` for `"mail"`, a phone number string for `"sms"`, a `slack.Route` for `"slack"`, and a `broadcast.Channel` for `"broadcast"`. Stored notifications belong to a model, so on-demand notifications skip the database channel unless the routes name the model with a `notification.DatabaseRoute` for `"database"`. Laravel skips each channel that the routes don't name. A notification that you send on demand takes `notification.Routes` as its `Messages` argument:
 
 ```go
 func (n ImportFinished) Messages(ops notification.Routes) (notification.Messages, error) {
@@ -385,6 +385,14 @@ for _, n := range stored.Items() {
 
 The `data` column is a [JSON column](queries.md#json-columns), so a query may filter on a field inside it, like `notification.For(user).WhereEq("data->invoice_id", invoice.ID)`.
 
+The clauses you add join the notifiable's filter with `AND`. If you add an `OR` clause, wrap the alternatives in `WhereGroup`, or the query also matches other users' notifications:
+
+```go
+stored, err := notification.For(user).WhereGroup(func(q *model.Builder[notification.DatabaseNotification]) *model.Builder[notification.DatabaseNotification] {
+	return q.WhereEq("type", "InvoicePaid").OrWhereEq("type", "TrialEnding")
+}).Get(r)
+```
+
 <a name="marking-notifications-as-read"></a>
 ### Marking notifications as read
 
@@ -448,7 +456,7 @@ channel.Private("users.{user}", func(r *web.Request, user *models.User) (bool, e
 })
 ```
 
-Subscribers receive the payload's fields along with the notification's `id` and `type`. When the notification is also stored, the `id` is the stored notification's ID, so the browser can mark it as read. `notification.Send` publishes immediately, and `notification.Queue` publishes from a queue worker.
+Subscribers receive the payload's fields along with the notification's `id` and `type`, which replace any payload fields with those names. When the notification is also stored, the `id` is the stored notification's ID, so the browser can mark it as read. `notification.Send` publishes immediately, and `notification.Queue` publishes from a queue worker.
 
 <a name="listening-for-notifications"></a>
 ### Listening for notifications
@@ -626,7 +634,7 @@ sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.Invoi
 })
 ```
 
-`Mail` is `nil` when the notifiable received no email. For every other channel, `Message` returns the message the notifiable received, and `false` when the channel was skipped. For example, Taylor above has no phone number, so no text message was sent. For a customer with one, check the text:
+`Mail` is `nil` when the notifiable received no email. For a package channel, `Message` returns the message the notifiable received, and `false` when the channel was skipped. For example, Taylor above has no phone number, so no text message was sent. For a customer with one, check the text:
 
 ```go
 sent.AssertSentTo(&customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
