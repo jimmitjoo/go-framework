@@ -73,13 +73,15 @@ type credential struct {
 	synced  bool
 }
 
-// New returns an authenticator for a browser that has a page of origin open.
+// New returns an [Authenticator] for a browser that has a page of origin
+// open.
 func New(origin string) *Authenticator {
 	return &Authenticator{Origin: origin}
 }
 
-// Clone returns a copy of the authenticator with the same passkeys, each with
-// its own count of uses from here on, as when someone copies a security key.
+// Clone returns a copy of the [Authenticator] with the same passkeys, each
+// with its own count of uses from here on, as when someone copies a security
+// key.
 // Using both copies makes their counts fall behind each other.
 func (a *Authenticator) Clone() *Authenticator {
 	clone := *a
@@ -124,8 +126,9 @@ type descriptor struct {
 }
 
 // Create makes a new passkey for the registration options that
-// passkey.RegistrationOptions returned, and returns the JSON that a browser's
-// navigator.credentials.create resolves to, for passkey.Register.
+// [go.laravel.com/auth/passkey.RegistrationOptions] returned, and returns the
+// JSON that a browser's navigator.credentials.create resolves to, for
+// [go.laravel.com/auth/passkey.Register].
 //
 // Like a real authenticator, it returns an error when the options exclude a
 // passkey it already holds, which is how a site keeps one device from
@@ -194,11 +197,12 @@ func (a *Authenticator) Create(options []byte) ([]byte, error) {
 	})
 }
 
-// Get signs the login options that passkey.LoginOptions returned with one of
-// the authenticator's passkeys, and returns the JSON that a browser's
-// navigator.credentials.get resolves to, for passkey.Login. It uses the newest
-// passkey that the options allow, and returns an error when it holds none for
-// the site.
+// Get signs the login options that
+// [go.laravel.com/auth/passkey.LoginOptions] returned with one of the
+// authenticator's passkeys, and returns the JSON that a browser's
+// navigator.credentials.get resolves to, for
+// [go.laravel.com/auth/passkey.Login]. It uses the newest passkey that the
+// options allow, and returns an error when it holds none for the site.
 func (a *Authenticator) Get(options []byte) ([]byte, error) {
 	var opts requestOptions
 	if err := json.Unmarshal(options, &opts); err != nil {

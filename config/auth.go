@@ -11,7 +11,7 @@ type Auth struct {
 	// auth.RequirePassword asks for it again, read from AUTH_PASSWORD_TIMEOUT
 	// in seconds. It defaults to three hours.
 	PasswordTimeout time.Duration
-	// Passkeys names the site that users' passkeys belong to.
+	// Passkeys names the site that users' passkeys belong to. See [Passkeys].
 	Passkeys Passkeys
 }
 
