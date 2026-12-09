@@ -1365,9 +1365,9 @@ type archivedAt struct {
 
 func TestAFieldThatLooksLikeDeletedAtButCantSoftDeletePanics(t *testing.T) {
 	for want, fn := range map[string]func(){
-		"model: valueDeletedAt.DeletedAt is a time.Time, but a model soft deletes with a field `DeletedAt *time.Time`":                                func() { model.Query[valueDeletedAt]() },
+		"model: valueDeletedAt.DeletedAt is a time.Time, but a model soft deletes with a field `DeletedAt *time.Time`":                                    func() { model.Query[valueDeletedAt]() },
 		"model: nullDeletedAt.ArchivedAt has the column `deleted_at` and is a sql.NullTime, but a model soft deletes with a field `DeletedAt *time.Time`": func() { model.Query[nullDeletedAt]() },
-		"model: renamedDeletedAt.DeletedAt has the column `removed_at`, but a model soft deletes with the column `deleted_at`":                         func() { model.Query[renamedDeletedAt]() },
+		"model: renamedDeletedAt.DeletedAt has the column `removed_at`, but a model soft deletes with the column `deleted_at`":                            func() { model.Query[renamedDeletedAt]() },
 	} {
 		func() {
 			defer func() {
