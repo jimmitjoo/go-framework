@@ -1181,7 +1181,7 @@ if model.Trashed(&post) {
 <a name="querying-soft-deleted-models"></a>
 ### Querying soft deleted models
 
-Every query of a model that soft deletes leaves the soft deleted rows out. This applies to `Get`, `First`, `model.Find`, [route lookups](#finding-a-model-from-a-route), [aggregates](#aggregates), [pagination](#paginating-results), [chunking](#chunking-and-streaming), and subqueries from `Select`. It also applies to `Update` and `Delete` on a query, and to [relationships](model-relationships.md): eager loads, `Has` and `WhereHas`, `WithCount` and the other relationship aggregates, and the intermediate model of a through relationship.
+Every query of a model that soft deletes leaves the soft deleted rows out. This applies to `Get`, `First`, `model.Find`, [route lookups](#finding-a-model-from-a-route), [aggregates](#aggregates), [pagination](#paginating-results), [chunking](#chunking-and-streaming), and subqueries from `Select`. It also applies to `Update` and `Delete` on a query, and to [relationships](model-relationships.md): eager loads, `Has` and `WhereHas`, `WithCount` and the other relationship aggregates, and the intermediate model of a through relationship. A [queued job](queues.md#models-in-jobs) treats a model that was soft deleted before it runs as gone, and a [search index](search.md#keeping-the-index-in-sync) drops a model when it's soft deleted and gets it back when it's restored.
 
 The condition is added to the whole query when it runs, so an `OrWhere` can't let soft deleted rows back in. This query reads `(title = ? or votes > ?) and deleted_at is null`:
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -926,6 +927,21 @@ func TestWritesOfATrashedModel(t *testing.T) {
 		// A copy to insert isn't trashed.
 		if copied := model.Replicate(o.beta); copied.DeletedAt != nil || copied.ID != 0 {
 			t.Errorf("Replicate kept %+v", copied)
+		}
+	})
+}
+
+func TestFindAllLeavesOutTrashedModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		ctx := conn.Context(t.Context())
+
+		found, err := model.FindAll(ctx, reflect.TypeFor[Note](), []any{o.alpha.ID, o.beta.ID, o.gamma.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Alpha", "Gamma"}, names(found.Interface().([]Note), noteTitle)); diff != "" {
+			t.Errorf("the notes FindAll read differ (-want +got):\n%s", diff)
 		}
 	})
 }

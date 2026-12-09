@@ -33,11 +33,14 @@ func KeyField(t reflect.Type) (reflect.StructField, error) {
 
 // FindAll loads all rows of model type t whose primary keys are in keys from
 // ctx's database connection without eager-loading relationships, returning a
-// reflect.Value holding []t in database order and skipping missing keys.
+// reflect.Value holding []t in database order and skipping missing keys. Like
+// [Find], it skips the soft deleted rows of a model with a DeletedAt field, so
+// a queued job and a search index treat a soft deleted model as gone.
 func FindAll(ctx context.Context, t reflect.Type, keys []any) (reflect.Value, error) {
 	s := schemaFor(t)
 	models := reflect.New(reflect.SliceOf(t))
-	err := s.baseQuery.WhereIn(s.table+"."+s.key.Column, keys).GetInto(ctx, models.Interface())
+	q := s.trashed(s.baseQuery.WhereIn(s.table+"."+s.key.Column, keys), withoutTrashed)
+	err := q.GetInto(ctx, models.Interface())
 
 	return models.Elem(), err
 }
