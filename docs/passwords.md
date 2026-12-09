@@ -194,6 +194,8 @@ func ResetPassword(r *web.Request) *web.Response {
 }
 ```
 
+`auth.Login` never asks for a [two-factor code](two-factor.md). To ask users who have two-factor authentication on for theirs after a reset, call [`auth.LoginWithTwoFactor`](two-factor.md#logging-in-a-user-you-already-have) instead.
+
 <a name="checking-a-link-before-showing-the-form"></a>
 ### Checking a link before showing the form
 

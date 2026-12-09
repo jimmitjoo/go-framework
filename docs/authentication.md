@@ -377,7 +377,7 @@ On PostgreSQL and SQLite, text comparisons are case-sensitive, so `Taylor@exampl
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
 
-`Attempt` calls `auth.Validate`, then `auth.Login`. When you'd like to decide what a failed login does, call both functions yourself. `Validate` returns the user whose email and password match, without logging them in, or nil.
+`Attempt` calls `auth.Validate`, then logs the user in as `auth.Login` does, or starts the [two-factor challenge](two-factor.md#logging-in-with-a-code) for a user who has it on. When you'd like to decide what a failed login does, call both functions yourself. `Validate` returns the user whose email and password match, without logging them in, or nil.
 
 For example, say your `users` table has a nullable `suspended_at` column, which your `User` holds in a `SuspendedAt *time.Time` field. This handler, for the `Login` form [above](#attempting-a-login), logs failed attempts and tells suspended users why they can't log in:
 
@@ -417,6 +417,8 @@ func Store(r *web.Request) *web.Response {
 	return auth.RedirectIntended("/dashboard")
 }
 ```
+
+`auth.Login` never asks for a two-factor code. If your users can turn on [two-factor authentication](two-factor.md), call [`auth.LoginWithTwoFactor`](two-factor.md#logging-in-a-user-you-already-have) here instead.
 
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
