@@ -96,7 +96,6 @@ The command names the second function after the first, with `Down` at the end, a
 func createPostsTable(ctx context.Context) error {
 	return schema.Create(ctx, "posts", func(table *schema.Blueprint) {
 		table.ID()
-		table.String("title")
 		table.Timestamps()
 	})
 }
@@ -287,18 +286,18 @@ The `migrate:reset` command rolls back every migration your application has run:
 laravel migrate:reset
 ```
 
-The `migrate:refresh` command rolls back every migration and then runs `migrate`, which rebuilds the tables your migrations create while leaving alone any table that no migration created. Like `migrate:fresh`, it accepts `--seed` and `--seeder`, and with `--step` it rolls back and runs again only that many migrations:
+The `migrate:refresh` command rolls back every migration and then runs `migrate`, which rebuilds the tables your migrations create while leaving alone any table that no migration created. Like `migrate:fresh`, it accepts `--seed` and `--seeder`, and with `--step` it rolls back only that many migrations before it runs `migrate`, which also runs any migration that was already pending:
 
 ```shell
 laravel migrate:refresh
 
-# Roll back and run again the last five migrations, then seed the database...
+# Roll back the last five migrations, migrate, then seed the database...
 laravel migrate:refresh --step=5 --seed
 ```
 
 Before these commands roll anything back, they check that every migration they're about to roll back has a `Down` function. If one doesn't, the command fails and names that migration without changing your database. The same is true of a migration that the database has run but `All` no longer lists, such as one that a [schema dump](#squashing-migrations) squashed, since there's no function left to call. In either case, you may add the missing `Down` function, roll back fewer migrations with `--step`, or rebuild the database with [`migrate:fresh`](#rebuilding-the-database), which doesn't need `Down` functions at all. `migrate:refresh` never loads a schema dump.
 
-If a `Down` function fails, the command stops and prints the error. The migrations it had already rolled back stay rolled back, so once you fix the function, run the command again to roll back the rest.
+If a `Down` function fails, the command stops and prints the error. The migrations it had already rolled back stay rolled back, so once you fix the function, run the command again to roll back the rest. On MySQL and MariaDB, a `Down` function that fails partway can leave its earlier table changes applied, as a failed migration can, so check what it already undid before you run the command again.
 
 <a name="rebuilding-the-database"></a>
 ### Rebuilding the database
