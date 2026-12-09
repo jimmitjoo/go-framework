@@ -548,6 +548,31 @@ func TestRestoreBringsATrashedModelBack(t *testing.T) {
 	})
 }
 
+func TestRestoreLeavesAModelThatIsntTrashedAsItIs(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		var heard []string
+		ctx := trashEvents(conn.Context(t.Context()), &heard)
+
+		if err := model.Restore(ctx, &o.alpha); !isNotFound(err) {
+			t.Errorf("restoring a note that isn't trashed returned %v, want not found", err)
+		}
+		if len(heard) != 0 {
+			t.Errorf("restoring a note that isn't trashed dispatched %q, want no event", heard)
+		}
+
+		before := o.inbox.UpdatedAt
+		later := scopedClock(ctx, before.Add(time.Hour))
+		if err := model.Restore(later, &o.inbox); !isNotFound(err) {
+			t.Errorf("restoring a folder that isn't trashed returned %v, want not found", err)
+		}
+		fresh, err := model.Fresh(ctx, &o.inbox)
+		if err != nil || !fresh.UpdatedAt.Equal(before) || !o.inbox.UpdatedAt.Equal(before) {
+			t.Errorf("Restore left updated_at %v on the row and %v on the model (%v), want both left at %v", fresh.UpdatedAt, o.inbox.UpdatedAt, err, before)
+		}
+	})
+}
+
 func TestForceDeleteRemovesTheRow(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, o := trashable(t, conn)

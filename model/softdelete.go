@@ -166,7 +166,9 @@ func Trashed[T any](m *T) bool {
 
 // Restore clears DeletedAt on a soft deleted model and its row, so queries
 // return it again, and sets UpdatedAt when T has it. If the row no longer
-// exists, Restore returns [*db.NotFoundError]. If *T implements
+// exists, or isn't soft deleted, Restore returns [*db.NotFoundError] and
+// leaves the row and m as they are, as [Delete] does for a model that is
+// already soft deleted. If *T implements
 // [RestoringHook], Restoring runs inside a transaction with the update.
 // Restore then dispatches a [Restored] event:
 //
@@ -186,13 +188,7 @@ func Restore[T any](ctx context.Context, m *T) error {
 		return err
 	}
 	restore := func(ctx context.Context) error {
-		values := db.Values{s.deletedAt.Column: nil}
-		returned := []string{s.deletedAt.Column}
-		if s.updatedAt != nil {
-			values[s.updatedAt.Column] = stampTime(ctx)
-			returned = append(returned, s.updatedAt.Column)
-		}
-		if err := s.update(ctx, v, values, returned); err != nil {
+		if err := s.untrash(ctx, v); err != nil {
 			return err
 		}
 
@@ -293,6 +289,31 @@ func (s *schema) trash(ctx context.Context, v reflect.Value) error {
 		return &db.NotFoundError{Table: s.table}
 	}
 	stamp(v, s.deletedAt, at, false)
+	stamp(v, s.updatedAt, at, false)
+
+	return nil
+}
+
+// untrash clears deleted_at, and sets updated_at when the model has it, on
+// the row of the model that v holds, and on the model. It returns a
+// [*db.NotFoundError] when the model has no row, or its row isn't trashed.
+func (s *schema) untrash(ctx context.Context, v reflect.Value) error {
+	at := stampTime(ctx)
+	values := db.Values{s.deletedAt.Column: nil}
+	if s.updatedAt != nil {
+		values[s.updatedAt.Column] = at
+	}
+	restored, err := db.Table(s.table).
+		Where(s.key.Column, "=", s.keyOf(v)).
+		WhereNotNull(s.deletedAt.Column).
+		Update(ctx, values)
+	if err != nil {
+		return err
+	}
+	if restored == 0 {
+		return &db.NotFoundError{Table: s.table}
+	}
+	s.deletedAt.Value(v).SetZero()
 	stamp(v, s.updatedAt, at, false)
 
 	return nil

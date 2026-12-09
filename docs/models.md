@@ -1231,7 +1231,7 @@ func Restore(r *web.Request) *web.Response {
 }
 ```
 
-`model.Restore` runs the model's [`Restoring` hook](#hooks) and dispatches a [`model.Restored` event](#events). To restore matching rows directly in SQL, without hooks or events, call `Restore` on a model query. It only touches soft deleted rows, so you don't need `OnlyTrashed`:
+`model.Restore` runs the model's [`Restoring` hook](#hooks) and dispatches a [`model.Restored` event](#events). Restoring a model that isn't soft deleted changes nothing and returns `*db.NotFoundError`, as deleting one that already is does. To restore matching rows directly in SQL, without hooks or events, call `Restore` on a model query. It only touches soft deleted rows, so you don't need `OnlyTrashed`:
 
 ```go
 restored, err := model.Query[models.Post]().WhereEq("user_id", user.ID).Restore(r)
