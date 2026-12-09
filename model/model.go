@@ -277,6 +277,8 @@ func readSchema(t reflect.Type) *schema {
 			}
 		case f.Column == "deleted_at" && field.typ == reflect.PointerTo(timeType):
 			s.deletedAt = &field
+		case f.Column == "deleted_at" || structField.Name == "DeletedAt":
+			panic(notSoftDeleting(t, structField, f.Column))
 		}
 	}
 	if s.key.Index == nil {

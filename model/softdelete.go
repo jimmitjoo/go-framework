@@ -34,6 +34,22 @@ func (s *schema) requireSoftDeletes(operation string) {
 	}
 }
 
+// notSoftDeleting returns the message for f, a field of the model t that is
+// called DeletedAt or has the column deleted_at, but not both the column and
+// the type that soft deleting reads. Without it, the model's Delete would
+// remove rows that its author meant to keep.
+func notSoftDeleting(t reflect.Type, f reflect.StructField, column string) string {
+	const fix = "or rename the field and its column if the model shouldn't soft delete"
+	switch {
+	case column != "deleted_at":
+		return fmt.Sprintf("model: %s.%s has the column `%s`, but a model soft deletes with the column `deleted_at`: remove the name from the field's `db` tag, %s", t.Name(), f.Name, column, fix)
+	case f.Name != "DeletedAt":
+		return fmt.Sprintf("model: %s.%s has the column `deleted_at` and is a %s, but a model soft deletes with a field `DeletedAt *time.Time`: change the field's type to `*time.Time`, %s", t.Name(), f.Name, f.Type, fix)
+	}
+
+	return fmt.Sprintf("model: %s.%s is a %s, but a model soft deletes with a field `DeletedAt *time.Time`: change the field's type to `*time.Time`, %s", t.Name(), f.Name, f.Type, fix)
+}
+
 // trashed returns q, a query that reads the model's table, with the
 // condition on deleted_at that mode asks for. The conditions q already has
 // are grouped first, so an OrWhere among them can't let other rows in. A

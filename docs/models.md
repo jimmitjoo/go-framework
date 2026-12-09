@@ -1178,6 +1178,8 @@ if model.Trashed(&post) {
 > [!WARNING]
 > Soft deleting applies to every model with a `DeletedAt *time.Time` field. If one of your models already has that field for another purpose, deleting it will keep its rows, and its queries will skip the rows whose `deleted_at` is set.
 
+The field must be a `*time.Time` and its column must be `deleted_at`. So that a typo can't make `model.Delete` remove rows you meant to keep, Laravel panics the first time it reads a model whose `DeletedAt` field has another type (such as `time.Time` or `sql.NullTime`) or another column name in its `db` tag, and names the field in the message.
+
 <a name="querying-soft-deleted-models"></a>
 ### Querying soft deleted models
 

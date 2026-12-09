@@ -1222,6 +1222,49 @@ func TestTrashedReadsAnEmbeddedDeletedAtWithoutChangingTheModel(t *testing.T) {
 	}
 }
 
+type valueDeletedAt struct {
+	ID        int64
+	DeletedAt time.Time
+}
+
+type nullDeletedAt struct {
+	ID         int64
+	ArchivedAt sql.NullTime `db:"deleted_at"`
+}
+
+type renamedDeletedAt struct {
+	ID        int64
+	DeletedAt *time.Time `db:"removed_at"`
+}
+
+// archivedAt soft deletes: its field isn't called DeletedAt, but it has the
+// column and the type.
+type archivedAt struct {
+	ID         int64
+	ArchivedAt *time.Time `db:"deleted_at"`
+}
+
+func TestAFieldThatLooksLikeDeletedAtButCantSoftDeletePanics(t *testing.T) {
+	for want, fn := range map[string]func(){
+		"model: valueDeletedAt.DeletedAt is a time.Time, but a model soft deletes with a field `DeletedAt *time.Time`":                                func() { model.Query[valueDeletedAt]() },
+		"model: nullDeletedAt.ArchivedAt has the column `deleted_at` and is a sql.NullTime, but a model soft deletes with a field `DeletedAt *time.Time`": func() { model.Query[nullDeletedAt]() },
+		"model: renamedDeletedAt.DeletedAt has the column `removed_at`, but a model soft deletes with the column `deleted_at`":                         func() { model.Query[renamedDeletedAt]() },
+	} {
+		func() {
+			defer func() {
+				if got, _ := recover().(string); !strings.Contains(got, want) {
+					t.Errorf("the panic is %q, want it to contain %q", got, want)
+				}
+			}()
+			fn()
+		}()
+	}
+
+	if !model.Trashed(&archivedAt{ID: 1, ArchivedAt: new(time.Now())}) {
+		t.Error("a *time.Time field with the column deleted_at doesn't soft delete")
+	}
+}
+
 type badRestoring struct {
 	ID        int64
 	DeletedAt *time.Time
