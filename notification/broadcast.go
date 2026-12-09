@@ -31,7 +31,7 @@ type BroadcastNotifiable interface {
 
 // BroadcastMessage is what the broadcast channel publishes to one notifiable,
 // built from [Messages.Broadcast]. Subscribers receive Data's fields together
-// with "id" and "type".
+// with "id" and "type", which replace fields of Data with those names.
 type BroadcastMessage struct {
 	// ID is the notification's UUID, which is also its ID in a
 	// [DatabaseMessage] built for the same notifiable.

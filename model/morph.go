@@ -21,7 +21,7 @@ func MorphName[T any]() string {
 
 // MorphNameOf returns the morph type string of model type t, as [MorphName]
 // does, for reflection-based callers such as the database notification
-// channel.
+// channel. Pass the model's struct type, not a pointer to it.
 func MorphNameOf(t reflect.Type) string {
 	return morphNameOf(t)
 }

@@ -8,8 +8,9 @@ import (
 	"go.laravel.com/queue"
 )
 
-// queueNotification dispatches a job that sends a message on a package
-// channel, encrypted with the application key.
+// queueNotification dispatches a job that sends a message on the database
+// channel, the broadcast channel, or a package channel, encrypted with the
+// application key.
 func (a *App) queueNotification(ctx context.Context, message notification.QueuedMessage) error {
 	sealed, err := a.seal(message.Data)
 	if err != nil {
@@ -19,9 +20,10 @@ func (a *App) queueNotification(ctx context.Context, message notification.Queued
 	return a.dispatchDelivery(ctx, message.Connection, message.Queue, message.Delay, deliverNotification{Channel: message.Channel, Message: sealed})
 }
 
-// deliverNotification is the job that sends one notifiable's message on a
-// package channel. Channel names the channel in the clear, so a failed job
-// shows where it was going, while the route and message stay encrypted.
+// deliverNotification is the job that sends one notifiable's message on the
+// database channel, the broadcast channel, or a package channel. Channel
+// names the channel in the clear, so a failed job shows where it was going,
+// while the route and message stay encrypted.
 type deliverNotification struct {
 	Channel string `json:"channel"`
 	Message string `json:"message"`

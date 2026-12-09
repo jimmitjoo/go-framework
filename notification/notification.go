@@ -42,6 +42,10 @@ import (
 // Notification builds the channel messages that a recipient of type N
 // receives, such as a *models.User. To notify different recipient types, define
 // separate notification types or use a shared interface for N.
+//
+// A notification may also define this optional method:
+//
+//	NotificationType() string // name stored and broadcast as the notification's type instead of the Go type name
 type Notification[N any] interface {
 	// Messages returns the channel messages for notifiable. Laravel calls
 	// Messages for every recipient before sending anything, so returning an
@@ -61,7 +65,8 @@ type Messages struct {
 	Database any
 	// Broadcast is the payload published on the recipient's
 	// [BroadcastNotifiable] channel under the [BroadcastEvent] name, with the
-	// notification's "id" and "type" added. It must encode as a JSON object.
+	// notification's "id" and "type" added, replacing fields of the payload
+	// with those names. It must encode as a JSON object.
 	Broadcast any
 	// Channels holds messages for package-registered channels such as SMS or
 	// Discord. Laravel matches each value to the [Channel] registered for its
@@ -113,8 +118,9 @@ type Options struct {
 	Mailer *mail.Mailer
 	// Channels lists additional delivery channels registered by packages.
 	Channels []Channel
-	// Queue enqueues package-channel deliveries for [Notifier.Queue]. Nil
-	// causes Queue to return an error for package channels.
+	// Queue enqueues database, broadcast, and package-channel deliveries for
+	// [Notifier.Queue]. Nil causes Queue to return an error for those
+	// channels.
 	Queue QueueFunc
 }
 
@@ -168,7 +174,8 @@ func (n *Notifier) Fake(r Recorder) bool {
 //
 // Send builds, renders, and validates all messages for all recipients before
 // delivering any of them, so a build or template error sends nothing. Messages
-// are then delivered in order, with each recipient's email sent first. If a
+// are then delivered in order: each recipient's email first, then the stored
+// notification, the broadcast, and the package-channel messages. If a
 // provider fails, Send stops and returns that error while earlier deliveries
 // remain sent.
 //
@@ -211,9 +218,9 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 // [Notifier.OnQueue]. Database, broadcast, and package-channel payloads are
 // encoded as JSON, encrypted with the application key, and sent to the
 // connection and queue configured on the [Channel] or the default queue
-// unless overridden. Each job retries up to
-// three times and stops retrying immediately if the channel returns an error
-// whose Permanent() bool method returns true.
+// unless overridden. Each job retries up to three times and stops retrying
+// immediately if the channel returns an error whose Permanent() bool method
+// returns true.
 //
 // If pushing a job fails, Queue returns that error while earlier jobs remain
 // queued. Queue panics under the same conditions as [Notifier.Send].
@@ -389,13 +396,13 @@ type delivery struct {
 	channel Channel
 	route   any
 	message any
-	// queued is the encoded route and message of a queued package-channel
-	// delivery.
+	// queued is the encoded route and message of a queued database,
+	// broadcast, or package-channel delivery.
 	queued []byte
 }
 
-// encode sets d.queued for a package-channel message, and checks that an
-// email encodes, as [mail.Mailer.QueueEmail] encodes it again to queue it.
+// encode sets d.queued for a database, broadcast, or package-channel message,
+// and checks that an email encodes, as [mail.Mailer.QueueEmail] encodes it again to queue it.
 func (d *delivery) encode() error {
 	if email, ok := d.message.(*mail.Email); ok {
 		if _, err := json.Marshal(email); err != nil {
