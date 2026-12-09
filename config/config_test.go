@@ -203,6 +203,8 @@ func TestFromEnv(t *testing.T) {
 		"SES_CONFIGURATION_SET":        "transactional",
 		"BCRYPT_ROUNDS":                "10",
 		"AUTH_PASSWORD_TIMEOUT":        "900",
+		"PASSKEY_RELYING_PARTY":        "example.com",
+		"PASSKEY_ORIGINS":              "https://example.com, https://app.example.com/",
 		"GITHUB_CLIENT_ID":             "Iv1.8a61f9b3a7aba766",
 		"GITHUB_CLIENT_SECRET":         "github-secret",
 		"GITHUB_REDIRECT_URI":          "/login/github/callback",
@@ -354,7 +356,10 @@ func TestFromEnv(t *testing.T) {
 		},
 		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh", ClientID: "123.456", ClientSecret: "client-secret"},
 		Hashing: config.Hashing{Rounds: 10},
-		Auth:    config.Auth{PasswordTimeout: 15 * time.Minute},
+		Auth: config.Auth{
+			PasswordTimeout: 15 * time.Minute,
+			Passkeys:        config.Passkeys{RelyingParty: "example.com", Origins: []string{"https://example.com", "https://app.example.com"}},
+		},
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
 			MicrosoftTenant: "organizations",
