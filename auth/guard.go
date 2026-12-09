@@ -378,7 +378,7 @@ func (g *guard[U]) attempt(ctx context.Context, login, password string, remember
 		return &web.InputError{Fields: validation.Errors{{Field: g.username, Messages: []string{failed}}}}
 	}
 
-	return g.login(ctx, user, remember)
+	return g.loginOrChallenge(ctx, user, remember)
 }
 
 func (g *guard[U]) login(ctx context.Context, user *U, remember bool) error {
@@ -398,8 +398,9 @@ func (g *guard[U]) login(ctx context.Context, user *U, remember bool) error {
 	}
 
 	g.startSession(user)
-	// A password confirmed before this login may have been another user's.
-	g.session.Forget(PasswordConfirmedKey)
+	// A password confirmed before this login may have been another user's,
+	// and so may a login that waits for its two-factor code.
+	g.session.Forget(PasswordConfirmedKey, twoFactorLoginKey)
 	copied := *user
 	g.set(&copied)
 

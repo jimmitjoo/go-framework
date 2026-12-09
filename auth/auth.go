@@ -53,6 +53,12 @@ type current interface {
 	emailVerified() (verified, loggedIn bool)
 	confirmPassword(ctx context.Context, password string) error
 	passwordConfirmed(ctx context.Context, timeout time.Duration) (bool, error)
+	enableTwoFactor(ctx context.Context, account string) (TwoFactorSetup, error)
+	confirmTwoFactor(ctx context.Context, code string) ([]string, error)
+	regenerateRecoveryCodes(ctx context.Context) ([]string, error)
+	disableTwoFactor(ctx context.Context) error
+	twoFactorPending(ctx context.Context) bool
+	completeTwoFactor(ctx context.Context, code string, recovery bool) error
 }
 
 // User returns a copy of the authenticated user from ctx, or nil if the
