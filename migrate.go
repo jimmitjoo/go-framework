@@ -137,6 +137,105 @@ func (m *migrateCommand) Run(ctx context.Context, c *console.Console) error {
 	return nil
 }
 
+// A migrateRollbackCommand reverts migrations with their Down functions:
+// the last batch as migrate:rollback, every migration as migrate:reset, or
+// every migration before running them again as migrate:refresh.
+type migrateRollbackCommand struct {
+	app *App
+
+	// name is migrate:rollback, migrate:reset, or migrate:refresh.
+	name             string
+	force, seed      bool
+	step             int
+	database, seeder string
+}
+
+func (m *migrateRollbackCommand) Name() string { return m.name }
+
+func (m *migrateRollbackCommand) Description() string {
+	switch m.name {
+	case "migrate:reset":
+		return "Roll back every migration"
+	case "migrate:refresh":
+		return "Roll back every migration and run them again"
+	default:
+		return "Roll back the last batch of migrations"
+	}
+}
+
+func (m *migrateRollbackCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&m.force, "force", false, "Run without asking in production")
+	database := "Roll back the connection with this `name`, instead of the default database"
+	if m.name == "migrate:refresh" {
+		database = "Refresh the connection with this `name`, instead of the default database"
+	}
+	flags.StringVar(&m.database, "database", "", database)
+	switch m.name {
+	case "migrate:rollback":
+		flags.IntVar(&m.step, "step", 0, "Roll back this `number` of migrations, instead of the last batch")
+	case "migrate:refresh":
+		flags.IntVar(&m.step, "step", 0, "Roll back this `number` of migrations, instead of them all, before migrating")
+		flags.BoolVar(&m.seed, "seed", false, "Run the seeders after migrating")
+		flags.StringVar(&m.seeder, "seeder", "", "Run the seeder with this `name` after migrating")
+	}
+}
+
+func (m *migrateRollbackCommand) Run(ctx context.Context, c *console.Console) error {
+	if m.step < 0 {
+		return console.Usagef("`--step` must be zero or more, not `%d`", m.step)
+	}
+	target, err := m.app.migrationTarget(m.database)
+	if err != nil {
+		return err
+	}
+	seed, seeders := m.seed, m.app.seeders
+	if m.seeder != "" {
+		// Check the name before rolling back, so a typo doesn't leave the
+		// database refreshed but unseeded.
+		if seeders, err = m.app.seeder(m.seeder); err != nil {
+			return err
+		}
+		seed = true
+	}
+	if err := m.app.confirmInProduction(ctx, c, m.force); err != nil {
+		return err
+	}
+
+	migrator := db.Migrator{
+		DB:          target.conn,
+		Migrations:  m.app.migrations,
+		Starting:    func(name string) { c.Step("Migrating `" + name + "`...") },
+		RollingBack: func(name string) { c.Step("Rolling back `" + name + "`...") },
+	}
+
+	var reverted, ran int
+	switch m.name {
+	case "migrate:reset":
+		reverted, err = migrator.Reset(ctx)
+	case "migrate:refresh":
+		reverted, ran, err = migrator.Refresh(ctx, m.step)
+	default:
+		reverted, err = migrator.Rollback(ctx, m.step)
+	}
+
+	rolledBack := fmt.Sprintf("%d %s rolled back", reverted, str.Plural("migration", reverted))
+	switch {
+	case err != nil:
+		return err
+	case m.name == "migrate:refresh":
+		c.Successf("%s and %d %s ran.", rolledBack, ran, str.Plural("migration", ran))
+	case reverted == 0:
+		c.Info("Nothing to roll back.")
+	default:
+		c.Success(rolledBack + ".")
+	}
+	if seed {
+		return m.app.runSeeders(ctx, c, target.conn, seeders)
+	}
+
+	return nil
+}
+
 type migrateStatusCommand struct {
 	app *App
 
@@ -259,6 +358,8 @@ type makeMigrationCommand struct {
 	app *App
 
 	create, table string
+	// down writes a Down function too, for migrate:rollback.
+	down bool
 }
 
 func (*makeMigrationCommand) Name() string        { return "make:migration" }
@@ -275,6 +376,7 @@ func (*makeMigrationCommand) Arguments() []Argument {
 func (m *makeMigrationCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&m.create, "create", "", "The `table` the migration creates")
 	flags.StringVar(&m.table, "table", "", "The `table` the migration changes")
+	flags.BoolVar(&m.down, "down", false, "Write a Down function too, so the migration can be rolled back")
 }
 
 func (m *makeMigrationCommand) Run(_ context.Context, c *console.Console) error {
@@ -282,7 +384,7 @@ func (m *makeMigrationCommand) Run(_ context.Context, c *console.Console) error 
 		return console.Usagef("argument `--create` can't be used with `--table`")
 	}
 
-	return m.app.makeMigration(c, c.Args[0], m.create, m.table)
+	return m.app.makeMigration(c, c.Args[0], m.create, m.table, m.down)
 }
 
 // A migrationTarget is the database that a migrate command runs on: the
@@ -515,8 +617,9 @@ func (a *App) unlistedMigrations() []string {
 }
 
 // makeMigration writes a migration to the migrations directory and adds it
-// to the All list in its migrations.go.
-func (a *App) makeMigration(c *console.Console, name, create, table string) error {
+// to the All list in its migrations.go. With down, the migration has a Down
+// function too.
+func (a *App) makeMigration(c *console.Console, name, create, table string, down bool) error {
 	name = str.Snake(name)
 	function := str.Camel(name)
 	if !migrationNamePattern.MatchString(name) || token.IsKeyword(function) {
@@ -533,10 +636,14 @@ func (a *App) makeMigration(c *console.Console, name, create, table string) erro
 	}
 
 	migration := time.Now().UTC().Format("2006_01_02_150405") + "_" + name
+	entry := fmt.Sprintf("{Name: %q, Run: %s},", migration, function)
+	if down {
+		entry = fmt.Sprintf("{Name: %q, Run: %s, Down: %sDown},", migration, function, function)
+	}
 	list, err := addToAll(
 		filepath.Join(dir, "migrations.go"),
 		filepath.ToSlash(filepath.Join(migrationsDir, "migrations.go")),
-		fmt.Sprintf("{Name: %q, Run: %s},", migration, function),
+		entry,
 		migrationsFile,
 	)
 	if err != nil {
@@ -546,7 +653,7 @@ func (a *App) makeMigration(c *console.Console, name, create, table string) erro
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := createFile(filepath.Join(dir, migration+".go"), migrationStub(list.pkg, function, name, create, table)); err != nil {
+	if err := createFile(filepath.Join(dir, migration+".go"), migrationStub(list.pkg, function, name, create, table, down)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(list.path, list.contents, 0o644); err != nil {
@@ -646,8 +753,10 @@ var All = []db.Migration{
 // migrationStub returns a new migration's source. Its name says what it
 // starts with: create_posts_table starts by creating posts, and
 // add_slug_to_posts_table starts by changing posts. --create and --table
-// name the table instead.
-func migrationStub(pkg, function, name, create, table string) []byte {
+// name the table instead. With down, a second function, named for the first
+// with Down after it, starts by undoing that: it drops the table the
+// migration creates, or changes the table the migration changes.
+func migrationStub(pkg, function, name, create, table string, down bool) []byte {
 	if create == "" && table == "" {
 		if match := createTablePattern.FindStringSubmatch(name); match != nil {
 			create = match[1]
@@ -657,12 +766,14 @@ func migrationStub(pkg, function, name, create, table string) []byte {
 	}
 
 	imports := "import \"context\""
-	body := "return nil"
+	body, downBody := "return nil", "return nil"
 	switch {
 	case create != "":
 		body = fmt.Sprintf("return schema.Create(ctx, %q, func(table *schema.Blueprint) {\ntable.ID()\ntable.Timestamps()\n})", create)
+		downBody = fmt.Sprintf("return schema.Drop(ctx, %q)", create)
 	case table != "":
 		body = fmt.Sprintf("return schema.Alter(ctx, %q, func(table *schema.Blueprint) {\n})", table)
+		downBody = body
 	}
 	if body != "return nil" {
 		imports = "import (\n\"context\"\n\n\"go.laravel.com/schema\"\n)"
@@ -671,6 +782,9 @@ func migrationStub(pkg, function, name, create, table string) []byte {
 	var source bytes.Buffer
 	fmt.Fprintf(&source, "package %s\n\n%s\n\n", pkg, imports)
 	fmt.Fprintf(&source, "func %s(ctx context.Context) error {\n%s\n}\n", function, body)
+	if down {
+		fmt.Fprintf(&source, "\nfunc %sDown(ctx context.Context) error {\n%s\n}\n", function, downBody)
+	}
 	formatted, err := format.Source(source.Bytes())
 	if err != nil {
 		panic("laravel: the migration stub doesn't parse: " + err.Error())

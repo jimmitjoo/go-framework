@@ -35,13 +35,29 @@ type Migration struct {
 	// statements commit implicitly, so a failing migration can leave earlier
 	// DDL statements applied.
 	Run func(ctx context.Context) error
+	// Down, when non-nil, reverts what [Migration.Run] applied, so
+	// [Migrator.Rollback], [Migrator.Reset], and [Migrator.Refresh] can roll
+	// the migration back. Its ctx is bound to a transaction that also removes
+	// the migration's record, as Run's is to the one that adds it. On MySQL
+	// and MariaDB, DDL statements commit implicitly, so a failing Down can
+	// leave earlier DDL statements applied while the migration stays
+	// recorded. A migration without a Down still migrates, but rolling it
+	// back fails with [ErrNoDown].
+	Down func(ctx context.Context) error
 	// NoTransaction runs the migration on the connection pool instead of inside
 	// a transaction. Use it for statements that cannot run in a transaction,
 	// such as building a PostgreSQL index with [Index.Online]. Because each
 	// statement commits on its own and the migration is recorded only after Run
-	// returns nil, write NoTransaction migrations to be idempotent.
+	// returns nil, write NoTransaction migrations to be idempotent. Down runs
+	// on the pool too, and its record is removed only after it returns nil.
 	NoTransaction bool
 }
+
+// ErrNoDown is the error [Migrator.Rollback], [Migrator.Reset], and
+// [Migrator.Refresh] return when a migration they would roll back has no
+// [Migration.Down] function. They check every migration before reverting
+// any, so the database is unchanged.
+var ErrNoDown = errors.New("db: the migration has no Down function")
 
 // Migrator executes pending [Migration] entries against a database connection
 // pool:
@@ -49,13 +65,17 @@ type Migration struct {
 //	ran, err := db.Migrator{DB: conn, Migrations: migrations.All}.Migrate(ctx)
 type Migrator struct {
 	// DB is the target database connection pool. Passing a transaction causes
-	// [Migrator.Migrate] and [Migrator.Fresh] to return an error.
+	// [Migrator.Migrate], [Migrator.Fresh], [Migrator.Rollback],
+	// [Migrator.Reset], and [Migrator.Refresh] to return an error.
 	DB *DB
 	// Migrations lists the application's migrations in any order.
 	Migrations []Migration
 	// Starting, when non-nil, is called with each migration's name immediately
 	// before it runs.
 	Starting func(name string)
+	// RollingBack, when non-nil, is called with each migration's name
+	// immediately before its [Migration.Down] runs.
+	RollingBack func(name string)
 	// Schema, when non-nil, is the schema dump that [Migrator.Migrate] and
 	// [Migrator.Fresh] load into a database whose migrations table has no
 	// rows, such as a new database, before they run the migrations that are
@@ -113,6 +133,12 @@ func (m Migrator) migrate(ctx context.Context, fresh bool) (int, error) {
 			return 0, err
 		}
 	}
+
+	return m.pending(ctx)
+}
+
+// pending runs the pending migrations. The caller holds the migration lock.
+func (m Migrator) pending(ctx context.Context) (int, error) {
 	if err := m.createTable(ctx); err != nil {
 		return 0, err
 	}
@@ -190,17 +216,7 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 		return record(m.DB)
 	}
 
-	transaction := m.DB.transaction
-	if m.DB.dialect == SQLite {
-		// SQLite's guide to schema changes turns foreign key checks off, so
-		// rebuilding a table doesn't delete the rows that refer to it. The
-		// checks run once, before the commit.
-		transaction = func(ctx context.Context, fn func(tx *DB) error) error {
-			return m.DB.sqliteWithoutForeignKeys(ctx, true, fn)
-		}
-	}
-
-	return transaction(ctx, func(tx *DB) error {
+	return m.transaction()(ctx, func(tx *DB) error {
 		// On SQLite, the transaction's write lock is what keeps two
 		// processes from running one migration, so the record is read again
 		// under it.
@@ -213,6 +229,183 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 
 		return record(tx)
 	})
+}
+
+// Rollback reverts migrations by calling their [Migration.Down] functions,
+// newest first, and returns the number reverted. With steps of 0 it reverts
+// the last batch: every migration that the most recent [Migrator.Migrate]
+// ran. With steps above 0 it reverts that many of the most recent
+// migrations, whichever batches they ran in.
+//
+// Before reverting anything, Rollback checks that each of those migrations
+// is registered and has a Down, and returns an error wrapping [ErrNoDown]
+// for one that has none. If a Down fails, Rollback stops immediately while
+// keeping the later migrations reverted. It holds the same lock as
+// [Migrator.Migrate]. Negative steps return an error.
+func (m Migrator) Rollback(ctx context.Context, steps int) (int, error) {
+	if steps < 0 {
+		return 0, fmt.Errorf("db: Rollback takes zero or more steps, not %d", steps)
+	}
+	unlock, err := m.lockWriter(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+
+	return m.rollback(ctx, steps)
+}
+
+// Reset reverts every migration the database has run, newest first, as
+// [Migrator.Rollback] reverts the last batch, and returns the number
+// reverted.
+func (m Migrator) Reset(ctx context.Context) (int, error) {
+	unlock, err := m.lockWriter(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+
+	return m.rollback(ctx, everyMigration)
+}
+
+// Refresh reverts every migration, as [Migrator.Reset] does, then runs them
+// all again in one batch, as [Migrator.Migrate] does. With steps above 0 it
+// reverts and runs again only that many of the most recent migrations. It
+// returns the number reverted and the number that ran, which includes
+// migrations that were pending before the call. Negative steps return an
+// error.
+//
+// Refresh never loads [Migrator.Schema], because the migrations it reverts
+// rebuild what they dropped. To rebuild a database from its schema dump, use
+// [Migrator.Fresh].
+func (m Migrator) Refresh(ctx context.Context, steps int) (reverted, ran int, err error) {
+	if steps < 0 {
+		return 0, 0, fmt.Errorf("db: Refresh takes zero or more steps, not %d", steps)
+	}
+	unlock, err := m.lockWriter(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer unlock()
+
+	if steps == 0 {
+		steps = everyMigration
+	}
+	if reverted, err = m.rollback(ctx, steps); err != nil {
+		return reverted, 0, err
+	}
+	m.Schema = nil
+	ran, err = m.pending(ctx)
+
+	return reverted, ran, err
+}
+
+// everyMigration is the number of steps that rolls back every migration.
+const everyMigration = -1
+
+// lockWriter points the migrator at the writer and takes the migration lock.
+func (m *Migrator) lockWriter(ctx context.Context) (unlock func(), err error) {
+	m.DB = m.DB.Writer()
+
+	return m.lock(ctx)
+}
+
+// rollback reverts the last batch when steps is 0, that many of the most
+// recent migrations when it's above 0, and every migration when it's
+// everyMigration. The caller holds the migration lock.
+func (m Migrator) rollback(ctx context.Context, steps int) (int, error) {
+	exists, err := m.DB.Schema().HasTable(ctx, migrationsTable)
+	if err != nil || !exists {
+		return 0, err
+	}
+	records, err := Table(migrationsTable).On(m.DB).OrderByDesc("batch").OrderByDesc("migration").Get[migrationRecord](ctx)
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case steps > 0:
+		records = records[:min(steps, len(records))]
+	case steps == 0 && len(records) > 0:
+		last := records[0].Batch
+		records = slices.DeleteFunc(records, func(record migrationRecord) bool { return record.Batch != last })
+	}
+
+	registered := make(map[string]Migration, len(m.Migrations))
+	for _, migration := range m.Migrations {
+		registered[migration.Name] = migration
+	}
+	migrations := make([]Migration, len(records))
+	for i, record := range records {
+		migration, ok := registered[record.Migration]
+		switch {
+		case !ok:
+			return 0, fmt.Errorf("db: the migration `%s` has run but isn't registered, so it can't be rolled back", record.Migration)
+		case migration.Down == nil:
+			return 0, fmt.Errorf("db: migration `%s` can't be rolled back: %w", record.Migration, ErrNoDown)
+		}
+		migrations[i] = migration
+	}
+
+	count := 0
+	for _, migration := range migrations {
+		if m.RollingBack != nil {
+			m.RollingBack(migration.Name)
+		}
+
+		switch err := m.revert(ctx, migration); {
+		case errors.Is(err, errRanElsewhere):
+		case err != nil:
+			return count, fmt.Errorf("rolling back migration `%s` failed: %w", migration.Name, err)
+		default:
+			count++
+		}
+	}
+
+	return count, nil
+}
+
+// revert runs one migration's Down and removes its record.
+func (m Migrator) revert(ctx context.Context, migration Migration) error {
+	record := func(conn *DB) *Query {
+		return Table(migrationsTable).On(conn).Where("migration", "=", migration.Name)
+	}
+
+	if migration.NoTransaction {
+		if err := migration.Down(m.DB.Context(ctx)); err != nil {
+			return err
+		}
+		_, err := record(m.DB).Delete(ctx)
+
+		return err
+	}
+
+	return m.transaction()(ctx, func(tx *DB) error {
+		// As in run, SQLite's write lock is what keeps two processes from
+		// reverting one migration.
+		if recorded, err := record(tx).Exists(ctx); err != nil || !recorded {
+			return cmp.Or(err, errRanElsewhere)
+		}
+		if err := migration.Down(tx.Context(ctx)); err != nil {
+			return err
+		}
+		_, err := record(tx).Delete(ctx)
+
+		return err
+	})
+}
+
+// transaction returns the function that runs a migration's transaction.
+func (m Migrator) transaction() func(ctx context.Context, fn func(tx *DB) error) error {
+	if m.DB.dialect != SQLite {
+		return m.DB.transaction
+	}
+
+	// SQLite's guide to schema changes turns foreign key checks off, so
+	// rebuilding a table doesn't delete the rows that refer to it. The
+	// checks run once, before the commit.
+	return func(ctx context.Context, fn func(tx *DB) error) error {
+		return m.DB.sqliteWithoutForeignKeys(ctx, true, fn)
+	}
 }
 
 // createTable creates the migrations table, with Laravel's columns, when
