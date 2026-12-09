@@ -1159,7 +1159,7 @@ Add the column in a [migration](migrations.md) with the schema builder's `SoftDe
 ```go
 // database/migrations/2026_12_09_093000_add_deleted_at_to_posts_table.go
 func addDeletedAtToPostsTable(ctx context.Context) error {
-	return db.From(ctx).Schema().Table(ctx, "posts", func(table *db.Blueprint) {
+	return schema.Alter(ctx, "posts", func(table *schema.Blueprint) {
 		table.SoftDeletes()
 	})
 }
@@ -1516,14 +1516,19 @@ func TestUsersCanDeleteTheirPosts(t *testing.T) {
 }
 ```
 
-For a model that [soft deletes](#soft-deleting), the row is still there after the request, so assert with `client.AssertSoftDeleted(&post)` instead. To start a test from a soft deleted model, give its factory a state that sets `DeletedAt`:
+For a model that [soft deletes](#soft-deleting), the row is still there after the request, so assert with `client.AssertSoftDeleted(&post)` instead. To start a test from a soft deleted model, give its factory a [state](factories.md#factory-states) that sets `DeletedAt`:
 
 ```go
-func Trashed(p *models.Post) {
-	p.DeletedAt = new(time.Now())
+// database/factories/post.go
+func Trashed(fake *factory.Faker, post *models.Post) {
+	post.DeletedAt = new(fake.Now())
 }
-
-post := client.Create(factories.Post, Trashed)
 ```
+
+```go
+post := client.Create(factories.Post.State(factories.Trashed))
+```
+
+The relationships a factory loads into the model it returns follow the same rule as every other query, so they leave out soft deleted models. For example, `factories.User.Has("posts", 2, factories.Post.State(factories.Trashed))` creates two soft deleted posts, and the returned user's `Posts` is empty. Read them with `model.Related[models.Post](&user, "posts").OnlyTrashed().Get(ctx)`.
 
 Because auto-increment sequences continue incrementing across tests, assert against the IDs returned by your factories (`post.ID`) rather than hard-coded numbers like `1`. To learn more about database assertions, refreshing and seeding test databases, and testing model events, check out the testing guide's section on [database assertions](testing.md#database-assertions).

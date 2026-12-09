@@ -72,8 +72,8 @@ type RestoringHook interface {
 //		return storage.Delete(ctx, p.CoverPath)
 //	}
 //
-// ForceDeleting runs before Deleting, inside the delete transaction, and
-// returning an error aborts the deletion.
+// ForceDeleting runs before [DeletingHook]'s Deleting, inside the delete
+// transaction, and returning an error aborts the deletion.
 type ForceDeletingHook interface {
 	ForceDeleting(ctx context.Context) error
 }

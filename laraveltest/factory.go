@@ -96,8 +96,10 @@ func (c *Client) AssertModelMissing[M any](m *M) *Client {
 
 // AssertSoftDeleted fails the test unless the database row for m's ID is soft
 // deleted (for example, after a request deletes a model that has a DeletedAt
-// field), and returns c for chaining. It reads the row, so m may be a copy
-// from before the delete.
+// field), and returns c for chaining. It reads the row and checks it with
+// [model.Trashed], so m may be a copy from before the delete. Its opposite is
+// [Client.AssertNotSoftDeleted], and [Client.AssertModelMissing] checks that
+// the row is gone.
 func (c *Client) AssertSoftDeleted[M any](m *M) *Client {
 	c.t.Helper()
 
@@ -112,8 +114,9 @@ func (c *Client) AssertSoftDeleted[M any](m *M) *Client {
 }
 
 // AssertNotSoftDeleted fails the test unless a database row exists for m's ID
-// and isn't soft deleted (for example, after a request restores it), and
-// returns c for chaining.
+// and isn't soft deleted (for example, after a request restores it with
+// [model.Restore]), and returns c for chaining. Its opposite is
+// [Client.AssertSoftDeleted].
 func (c *Client) AssertNotSoftDeleted[M any](m *M) *Client {
 	c.t.Helper()
 
