@@ -90,6 +90,18 @@
 // *Builder[Post]. A has_one, morph_one, or has_one_through field also accepts
 // of_many (latest, oldest, max:column, or min:column), such as
 // model:"has_one,of_many=latest", to select a single row from many.
+//
+// # Soft deletes
+//
+// A model with a DeletedAt *time.Time field soft deletes: [Delete] sets
+// deleted_at and leaves the row, and every query of the model, its
+// relationships among them, leaves the soft deleted rows out. Call
+// [Builder.WithTrashed] or [Builder.OnlyTrashed] to read them, [Restore] to
+// bring a model back, [ForceDelete] to remove its row, and [Trashed] to check
+// a model you hold:
+//
+//	trashed, err := model.Query[Post]().OnlyTrashed().Get(ctx)
+//	err = model.Restore(ctx, &trashed[0])
 package model
 
 import (

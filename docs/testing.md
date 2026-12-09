@@ -886,6 +886,8 @@ func TestCancellingAnImportFailsIt(t *testing.T) {
 | `AssertDatabaseEmpty(table)` | That the table has no rows |
 | `AssertModelExists(&model)` | That the model's row exists, found by its ID |
 | `AssertModelMissing(&model)` | That the model's row doesn't exist |
+| `AssertSoftDeleted(&model)` | That the model's row exists and is [soft deleted](models.md#soft-deleting) |
+| `AssertNotSoftDeleted(&model)` | That the model's row exists and isn't soft deleted |
 
 A `nil` value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what your application wrote instead.
 
