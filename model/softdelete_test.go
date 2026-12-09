@@ -43,6 +43,10 @@ type Folder struct {
 	DeletedAt *time.Time
 
 	Notes         []Note    `model:"has_many"`
+	TrashedNotes  []Note    `model:"has_many,scope=InTrash"`
+	AllNotes      []Note    `model:"has_many,scope=WithTrash"`
+	AllNotesCount int       `model:"count"`
+	LatestOfAll   *Note     `model:"has_one,of_many=latest,scope=WithTrash"`
 	NotesCount    int       `model:"count"`
 	HasNotes      bool      `model:"exists=notes"`
 	NotesStars    int64     `model:"sum=notes.stars"`
@@ -68,6 +72,12 @@ type Note struct {
 }
 
 func (Note) TableName() string { return "trashtest_notes" }
+
+// InTrash is a relationship scope that keeps the trashed notes.
+func (Note) InTrash(q *model.Builder[Note]) *model.Builder[Note] { return q.OnlyTrashed() }
+
+// WithTrash is a relationship scope that keeps the trashed notes too.
+func (Note) WithTrash(q *model.Builder[Note]) *model.Builder[Note] { return q.WithTrashed() }
 
 var errPinned = errors.New("the note is pinned")
 
@@ -883,6 +893,79 @@ func TestRelationshipClausesChooseTrashedModels(t *testing.T) {
 		}
 		if diff := cmp.Diff([]string{"Dusty"}, names(onTrashed, stickerText)); diff != "" {
 			t.Errorf("the stickers on a trashed folder differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestARelationshipsScopeChoosesTrashedModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		ctx := conn.Context(t.Context())
+
+		inbox, err := model.Query[Folder]().
+			With("trashed_notes", "all_notes", "latest_of_all").
+			WithCount("all_notes").
+			Find(ctx, o.inbox.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Beta"}, names(inbox.TrashedNotes, noteTitle)); diff != "" {
+			t.Errorf("the notes of a scope with OnlyTrashed differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"Alpha", "Beta", "Gamma"}, names(inbox.AllNotes, noteTitle)); diff != "" {
+			t.Errorf("the notes of a scope with WithTrashed differ (-want +got):\n%s", diff)
+		}
+		if inbox.AllNotesCount != 3 {
+			t.Errorf("the scope with WithTrashed counts %d notes, want 3", inbox.AllNotesCount)
+		}
+
+		// Gone is the newest note of Empty, and it's trashed.
+		empty, err := model.Query[Folder]().With("latest_of_all", "latest_note").Find(ctx, o.empty.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if empty.LatestOfAll == nil || empty.LatestOfAll.Title != "Gone" || empty.LatestNote != nil {
+			t.Errorf("of_many picked %+v with trashed notes and %+v without, want Gone and none", empty.LatestOfAll, empty.LatestNote)
+		}
+
+		for name, test := range map[string]struct {
+			query *model.Builder[Folder]
+			want  []string
+		}{
+			"Has":        {model.Query[Folder]().Has("trashed_notes"), []string{"Empty", "Inbox"}},
+			"DoesntHave": {model.Query[Folder]().DoesntHave("all_notes"), nil},
+			"HasCount":   {model.Query[Folder]().HasCount("all_notes", "=", 3), []string{"Inbox"}},
+			"OrderByCountDesc": {
+				model.Query[Folder]().OrderByCountDesc("all_notes").Limit(1), []string{"Inbox"},
+			},
+			"WhereRelation": {model.Query[Folder]().WhereRelation("trashed_notes", "title", "=", "Gone"), []string{"Empty"}},
+		} {
+			got, err := test.query.Get(ctx)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if diff := cmp.Diff(test.want, names(got, folderName), cmpEmpty); diff != "" {
+				t.Errorf("%s's folders differ (-want +got):\n%s", name, diff)
+			}
+		}
+
+		related, err := model.Related[Note](&o.inbox, "trashed_notes").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Beta"}, names(related, noteTitle)); diff != "" {
+			t.Errorf("Related's notes differ (-want +got):\n%s", diff)
+		}
+
+		// The clauses of a query choose over the scope.
+		inbox, err = model.Query[Folder]().
+			WithQuery("trashed_notes", func(q *model.Builder[Note]) *model.Builder[Note] { return q.WithTrashed() }).
+			Find(ctx, o.inbox.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Alpha", "Beta", "Gamma"}, names(inbox.TrashedNotes, noteTitle)); diff != "" {
+			t.Errorf("the notes that the clauses chose differ (-want +got):\n%s", diff)
 		}
 	})
 }

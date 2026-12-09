@@ -640,7 +640,20 @@ users, err := model.Query[models.User]().
 	Get(r)
 ```
 
-A through relationship skips soft deleted intermediate models, and a relationship with `of_many` always picks its one row from those that aren't soft deleted.
+A [relationship's `scope` method](#filtered-relationships) may call them too, which gives the model a relationship that always reads the soft deleted rows:
+
+```go
+type User struct {
+	// ...
+	TrashedPosts []Post `json:"trashed_posts,omitzero" model:"has_many,scope=InTrash"`
+}
+
+func (Post) InTrash(q *model.Builder[Post]) *model.Builder[Post] {
+	return q.OnlyTrashed()
+}
+```
+
+When both the scope and the clauses of a query choose, the clauses win. A through relationship skips soft deleted intermediate models, and a relationship with `of_many` picks its one row from those that aren't soft deleted, in both cases unless the relationship's scope asks for them.
 
 <a name="counting-related-models"></a>
 ### Counting related models

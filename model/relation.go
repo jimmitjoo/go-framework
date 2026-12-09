@@ -463,9 +463,10 @@ func (r *relation) rows(parent, related *schema, keys []any) *db.Query {
 		agg = "max"
 	}
 	scoped := func() *db.Query {
-		// The row it picks is one of those that aren't trashed, whichever
-		// rows the query's clauses go on to read.
-		sub := related.trashed(r.scoped(r.base(parent, related), related), withoutTrashed).Reorder()
+		// The row it picks is one of those that r's scope keeps, which aren't
+		// trashed unless the scope asks for them, whichever rows the query's
+		// clauses go on to read.
+		sub := r.untrashed(r.scoped(r.base(parent, related), related), related).Reorder()
 		if keys != nil {
 			sub = sub.WhereIn(remote, keys)
 		}
@@ -531,7 +532,42 @@ func (r *relation) scopedQuery(q *db.Query, related *schema) (*db.Query, bool) {
 		return q, false
 	}
 
-	return applyScope(q, r.related, related, r.scope, r.owner+"."+r.fieldName)
+	q, isComplex, _ := applyScope(q, r.related, related, r.scope, r.owner+"."+r.fieldName)
+
+	return q, isComplex
+}
+
+// trashedMode returns which of its related rows r holds when the related
+// model soft deletes: the ones its scope asks for with WithTrashed or
+// OnlyTrashed, or else the ones that aren't trashed.
+func (r *relation) trashedMode(related *schema) trashedMode {
+	if r.scope == "" || !related.softDeletes() {
+		return withoutTrashed
+	}
+	_, _, mode := applyScope(db.Table(related.table), r.related, related, r.scope, r.owner+"."+r.fieldName)
+
+	return mode
+}
+
+// untrashed returns q, a query of r's related rows, with the condition on
+// deleted_at that r's scope asks for.
+func (r *relation) untrashed(q *db.Query, related *schema) *db.Query {
+	return related.trashed(q, r.trashedMode(related))
+}
+
+// constrained returns q, a query of r's related rows, with query's clauses,
+// and what they load. The query reads the rows that the clauses ask for with
+// WithTrashed or OnlyTrashed, or else the ones r's scope asks for.
+func (r *relation) constrained(q *db.Query, related *schema, query constraint) (*db.Query, loading) {
+	if query == nil {
+		return r.untrashed(q, related), loading{}
+	}
+	q, l, mode := query(q)
+	if mode == withoutTrashed {
+		mode = r.trashedMode(related)
+	}
+
+	return related.trashed(q, mode), l
 }
 
 // shadowsOuter reports whether r's query reads outerTable (a self-relation or a
@@ -562,6 +598,8 @@ type scopeBuilder interface {
 	// complex reports whether the scope added joins, grouping, distinct, union,
 	// or locking clauses.
 	complex() bool
+	// mode returns which rows the scope reads of a model that soft deletes.
+	mode() trashedMode
 	// rows returns the models whose column is one of keys, as a []T.
 	rows(ctx context.Context, column string, keys []any) (reflect.Value, error)
 }
@@ -580,6 +618,10 @@ func (b *Builder[T]) complex() bool {
 	return b.nonInline
 }
 
+func (b *Builder[T]) mode() trashedMode {
+	return b.trashed
+}
+
 func (b *Builder[T]) rows(ctx context.Context, column string, keys []any) (reflect.Value, error) {
 	models, err := b.WhereIn(column, keys).Get(ctx)
 
@@ -588,10 +630,11 @@ func (b *Builder[T]) rows(ctx context.Context, column string, keys []any) (refle
 
 // applyScope returns q with the clauses of t's method called name, which
 // takes and returns a *Builder of t's model, and reports whether the scope
-// added clauses that make single-table min/max correlation unsafe. field names
-// the relationship field whose tag names it. It panics when t has no such
+// added clauses that make single-table min/max correlation unsafe, and which
+// rows the scope reads of a model that soft deletes. field names the
+// relationship field whose tag names it. It panics when t has no such
 // method.
-func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) (*db.Query, bool) {
+func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) (*db.Query, bool, trashedMode) {
 	scope, ok := scopeOf(t, s, name)
 	if !ok {
 		panic(fmt.Sprintf("model: %s's tag has the option scope=%s, so %s has the method func (%[3]s) %[2]s(q *model.Builder[%[3]s]) *model.Builder[%[3]s]", field, name, t.Name()))
@@ -602,8 +645,10 @@ func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) (*db
 
 // scopeOf returns the function that adds the clauses of t's method called
 // name to a query, and reports false when t has no method with that name
-// that takes and returns a *Builder of s's model.
-func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) (*db.Query, bool), bool) {
+// that takes and returns a *Builder of s's model. The function doesn't add
+// the condition on deleted_at: it returns the rows the method asks for, which
+// its caller passes to schema.trashed.
+func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) (*db.Query, bool, trashedMode), bool) {
 	method := reflect.New(t).MethodByName(name)
 	var b scopeBuilder
 	if method.IsValid() {
@@ -616,16 +661,17 @@ func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) (*db.Que
 		return nil, false
 	}
 
-	return func(q *db.Query) (*db.Query, bool) {
+	return func(q *db.Query) (*db.Query, bool, trashedMode) {
 		var isComplex bool
+		var mode trashedMode
 		scoped := q.Scope(func(q *db.Query) *db.Query {
 			b := reflect.New(method.Type().In(0).Elem()).Interface().(scopeBuilder)
 			b.start(q)
 			out := method.Call([]reflect.Value{reflect.ValueOf(b)})[0].Interface().(scopeBuilder)
-			isComplex = out.complex()
+			isComplex, mode = out.complex(), out.mode()
 			return out.built()
 		})
-		return scoped, isComplex
+		return scoped, isComplex, mode
 	}, true
 }
 
@@ -715,9 +761,9 @@ func (s *schema) has(q *db.Query, path []string, exists bool, query constraint, 
 
 	sub := r.rows(s, related, nil)
 	if len(path) > 1 {
-		sub = related.has(related.trashed(sub, withoutTrashed), path[1:], true, query, of)
+		sub = related.has(r.untrashed(sub, related), path[1:], true, query, of)
 	} else {
-		sub, _ = related.constrained(sub, query)
+		sub, _ = r.constrained(sub, related, query)
 	}
 	sub = existsSubquery(s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
 	if exists {
@@ -974,7 +1020,7 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	}
 
 	k := r.keys(s, related)
-	sub, _ := related.constrained(r.rows(s, related, nil), query)
+	sub, _ := r.constrained(r.rows(s, related, nil), related, query)
 	local := s.table + "." + k.local
 	keyed := sub.Reselect(k.remote + " as laravel_key").Reorder()
 	// A count condition that only zero meets matches the same rows as
@@ -1026,7 +1072,7 @@ func (b *Builder[T]) orderByCount(relation, direction string) *Builder[T] {
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 	alias := "laravel_count_" + relation
-	counts := related.trashed(r.rows(s, related, nil), withoutTrashed).
+	counts := r.untrashed(r.rows(s, related, nil), related).
 		Select(k.remote + " as laravel_parent").
 		SelectRaw("count(*) as laravel_count").
 		WhereNotNull(k.remote).
@@ -1079,11 +1125,12 @@ func Related[R, T any](m *T, relation string) *Builder[R] {
 	k := r.keys(s, related)
 
 	value, ok := keyValue(s.keyField(k.local, r).Value(reflect.ValueOf(m).Elem()))
+	mode := r.trashedMode(related)
 	if !ok {
 		q := r.rows(s, related, []any{}).Select(r.columns(s, related)...).WhereRaw("1 = 0")
-		return &Builder[R]{schema: related, query: q}
+		return &Builder[R]{schema: related, query: q, trashed: mode}
 	}
 	q := r.rows(s, related, []any{value}).Select(r.columns(s, related)...).Where(k.remote, "=", value)
 
-	return &Builder[R]{schema: related, query: q}
+	return &Builder[R]{schema: related, query: q, trashed: mode}
 }

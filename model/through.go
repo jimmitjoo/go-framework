@@ -41,7 +41,8 @@ func (r *relation) checkHop(s *schema, hop *relation) {
 // relationship: the rows of the intermediate model's relationship, joined
 // to the intermediate table, so the parent's key is there to filter by.
 // It keeps the intermediate rows that the first relationship holds, leaving
-// out the trashed ones, and the related rows that the second holds.
+// out the trashed ones unless its scope asks for them, and the related rows
+// that the second holds.
 func (r *relation) throughBase(parent, related *schema) *db.Query {
 	first, intermediate, second := r.hops(parent, related)
 	k := second.keys(intermediate, related)
@@ -50,7 +51,7 @@ func (r *relation) throughBase(parent, related *schema) *db.Query {
 		q = q.Where(intermediate.table+"."+first.morph+"_type", "=", morphNameOf(parent.model))
 	}
 
-	return intermediate.trashed(first.scoped(q, intermediate), withoutTrashed)
+	return first.untrashed(first.scoped(q, intermediate), intermediate)
 }
 
 // readOnly panics when r, a relationship of s, is a through relationship,

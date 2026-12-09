@@ -47,15 +47,19 @@ func FindAll(ctx context.Context, t reflect.Type, keys []any) (reflect.Value, er
 
 func init() {
 	hooks.ModelScope = func(t reflect.Type, name string) (func(q *db.Query) *db.Query, error) {
-		scope, ok := scopeOf(t, schemaFor(t), name)
+		s := schemaFor(t)
+		scope, ok := scopeOf(t, s, name)
 		if !ok {
 			return nil, fmt.Errorf("model: %s has no method func (%[1]s) %[2]s(q *model.Builder[%[1]s]) *model.Builder[%[1]s]", t.Name(), name)
 		}
 
 		return func(q *db.Query) *db.Query {
-			q, _ = scope(q)
-			return q
+			q, _, mode := scope(q)
+			return s.trashed(q, mode)
 		}, nil
+	}
+	hooks.ModelWithoutTrashed = func(t reflect.Type, q *db.Query) *db.Query {
+		return schemaFor(t).trashed(q, withoutTrashed)
 	}
 	hooks.ModelRows = func(ctx context.Context, t reflect.Type, name, column string, keys []any) (reflect.Value, error) {
 		s := schemaFor(t)

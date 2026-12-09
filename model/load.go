@@ -279,7 +279,7 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 			Select(append(r.columns(s, related), k.remote+" as laravel_parent")...).
 			WhereIn(k.remote, keys).
 			LimitPer(k.remote)
-		q, more := related.constrained(q, g.query)
+		q, more := r.constrained(q, related, g.query)
 		nested = loading{slices.Concat(nested.loads, more.loads), more.aggregates}
 		if err := q.GetInto(ctx, rows.Addr().Interface()); err != nil {
 			return err

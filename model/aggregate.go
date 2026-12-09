@@ -311,7 +311,7 @@ func correlatedAggregate(ctx context.Context, parent *schema, r *relation, relat
 
 	switch a.fn {
 	case "exists":
-		q, _ := related.constrained(r.rows(parent, related, nil), a.query)
+		q, _ := r.constrained(r.rows(parent, related, nil), related, a.query)
 		if shadows {
 			return existsSubquery(outerLocal, q.Reselect(k.remote+" as laravel_key").Reorder()), true, true
 		}
@@ -331,7 +331,7 @@ func correlatedAggregate(ctx context.Context, parent *schema, r *relation, relat
 		if complexScope {
 			return nil, false, false
 		}
-		q = related.trashed(q, withoutTrashed)
+		q = r.untrashed(q, related)
 
 		col := related.column(a.column)
 		keyCol, valCol := k.remote, col
@@ -423,14 +423,14 @@ func (s *schema) loadAggregate(ctx context.Context, models []reflect.Value, a ag
 		if correlated && len(keys) == 1 {
 			key := keys[0]
 			if isExists {
-				single, _ := related.constrained(r.rows(s, related, nil).Where(k.remote, "=", key), a.query)
+				single, _ := r.constrained(r.rows(s, related, nil).Where(k.remote, "=", key), related, a.query)
 				found, err := single.Reorder().Exists(ctx)
 				if err != nil {
 					return err
 				}
 				values[keyString(key)] = reflect.ValueOf(found)
 			} else {
-				base := related.trashed(r.scoped(r.base(s, related), related), withoutTrashed).Where(k.remote, "=", key).Reorder()
+				base := r.untrashed(r.scoped(r.base(s, related), related), related).Where(k.remote, "=", key).Reorder()
 				single := extremeQuery(base, db.From(ctx).Dialect(), a.fn, k.remote, related.column(a.column), "laravel_value")
 				rows := reflect.New(reflect.SliceOf(reflect.StructOf([]reflect.StructField{
 					{Name: "LaravelValue", Type: reflect.PointerTo(scanType), Tag: `db:"laravel_value"`},
@@ -467,7 +467,7 @@ func (s *schema) loadAggregate(ctx context.Context, models []reflect.Value, a ag
 				if !counts {
 					expr = a.fn + "(" + db.From(ctx).Dialect().Quote(related.column(a.column)) + ")"
 				}
-				q, _ = related.constrained(r.rows(s, related, keys).WhereIn(k.remote, keys), a.query)
+				q, _ = r.constrained(r.rows(s, related, keys).WhereIn(k.remote, keys), related, a.query)
 				q = q.Select(k.remote + " as laravel_parent").
 					SelectRaw(expr + " as laravel_value").
 					GroupBy(k.remote).
