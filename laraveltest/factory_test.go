@@ -78,6 +78,51 @@ func TestModelAssertionsFindTheRowByItsID(t *testing.T) {
 	})
 }
 
+// draft is a model that soft deletes.
+type draft struct {
+	ID        int64
+	Name      string
+	DeletedAt *time.Time
+}
+
+func (draft) TableName() string { return "laraveltest_drafts" }
+
+var draftFactory = factory.New(func(fake *factory.Faker) draft {
+	return draft{Name: fake.Word()}
+})
+
+func TestSoftDeleteAssertionsReadTheRowsDeletedAt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		failing := &recorder{TB: t}
+		client := laraveltest.New(failing, flights(databaseURL), laraveltest.RefreshDatabase)
+		kept, trashed := client.Create(draftFactory), client.Create(draftFactory)
+		// The assertions read the row, so a copy from before the delete works.
+		stale := trashed
+		if err := model.Delete(client.Context(), &trashed); err != nil {
+			t.Fatal(err)
+		}
+
+		client.AssertSoftDeleted(&stale).AssertNotSoftDeleted(&kept).AssertModelExists(&stale)
+		if len(failing.failures) != 0 {
+			t.Fatalf("the right assertions failed with %q", failing.failures)
+		}
+		client.AssertSoftDeleted(&kept).AssertNotSoftDeleted(&stale)
+		if len(failing.failures) != 2 || !strings.Contains(failing.failures[0], "isn't soft deleted") || !strings.Contains(failing.failures[1], "is soft deleted") {
+			t.Errorf("the wrong assertions reported %q, want two failures", failing.failures)
+		}
+
+		// A row that's gone is neither.
+		failing.failures = nil
+		if err := model.ForceDelete(client.Context(), &trashed); err != nil {
+			t.Fatal(err)
+		}
+		client.AssertSoftDeleted(&stale).AssertNotSoftDeleted(&stale)
+		if len(failing.failures) != 2 || !strings.Contains(failing.failures[0], "doesn't exist") || !strings.Contains(failing.failures[1], "doesn't exist") {
+			t.Errorf("the assertions of a removed row reported %q, want two failures", failing.failures)
+		}
+	})
+}
+
 func TestCreateManyKeepsNoneWhenOneFails(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, databaseURL string) {
 		client := laraveltest.New(t, flights(databaseURL), laraveltest.RefreshDatabase)
