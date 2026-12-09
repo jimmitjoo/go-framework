@@ -155,13 +155,26 @@ func (b *Builder[T]) ForceDelete(ctx context.Context) (int64, error) {
 
 // Trashed reports whether m is soft deleted: whether its DeletedAt field
 // holds a time. It reports false for a model without a DeletedAt field.
+// Trashed only reads m.
 func Trashed[T any](m *T) bool {
 	s := schemaOf[T]()
 	if !s.softDeletes() || m == nil {
 		return false
 	}
+	// Field.Value would allocate a nil embedded pointer on the way to the
+	// field, which changes the caller's model.
+	v := reflect.ValueOf(m).Elem()
+	for i, x := range s.deletedAt.Index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return false
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
 
-	return !s.deletedAt.Value(reflect.ValueOf(m).Elem()).IsNil()
+	return !v.IsNil()
 }
 
 // Restore clears DeletedAt on a soft deleted model and its row, so queries

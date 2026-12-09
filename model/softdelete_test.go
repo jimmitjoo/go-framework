@@ -1193,6 +1193,35 @@ func TestSoftDeleteMistakesPanic(t *testing.T) {
 	}
 }
 
+// Trashable holds DeletedAt for the models that embed it.
+type Trashable struct {
+	DeletedAt *time.Time
+}
+
+type Leaflet struct {
+	ID    int64
+	Title string
+	*Trashable
+}
+
+func TestTrashedReadsAnEmbeddedDeletedAtWithoutChangingTheModel(t *testing.T) {
+	blank := Leaflet{ID: 1}
+	if model.Trashed(&blank) {
+		t.Error("Trashed reports a model whose embedded pointer is nil")
+	}
+	if blank.Trashable != nil {
+		t.Errorf("Trashed set the model's embedded pointer to %+v, want it left nil", blank.Trashable)
+	}
+
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if trashed := (Leaflet{ID: 2, Trashable: &Trashable{DeletedAt: &at}}); !model.Trashed(&trashed) {
+		t.Error("Trashed doesn't report a model whose embedded DeletedAt is set")
+	}
+	if live := (Leaflet{ID: 3, Trashable: &Trashable{}}); model.Trashed(&live) {
+		t.Error("Trashed reports a model whose embedded DeletedAt is nil")
+	}
+}
+
 type badRestoring struct {
 	ID        int64
 	DeletedAt *time.Time
