@@ -65,6 +65,12 @@ type Sent[T any] struct {
 	// Mail is the rendered email, or nil if the notification sent no email to
 	// this recipient.
 	Mail *mail.Email
+	// Database is the message the database channel would have stored, or nil
+	// if the notification stored nothing for this recipient.
+	Database *notification.DatabaseMessage
+	// Broadcast is the message the broadcast channel would have published, or
+	// nil if the notification broadcast nothing to this recipient.
+	Broadcast *notification.BroadcastMessage
 	// Messages holds the messages produced for package channels, in order. Use
 	// [Sent.Message] to extract one by type.
 	Messages []any
@@ -115,7 +121,7 @@ func (f *Fake) Sent[T any]() []Sent[T] {
 	var sent []Sent[T]
 	for _, s := range f.sent.All() {
 		if n, ok := s.Notification.(T); ok {
-			sent = append(sent, Sent[T]{Notification: n, Notifiable: s.Notifiable, Mail: s.Mail, Messages: s.Messages, Queued: s.Queued, sent: s})
+			sent = append(sent, Sent[T]{Notification: n, Notifiable: s.Notifiable, Mail: s.Mail, Database: s.Database, Broadcast: s.Broadcast, Messages: s.Messages, Queued: s.Queued, sent: s})
 		}
 	}
 

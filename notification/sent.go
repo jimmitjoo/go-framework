@@ -30,6 +30,12 @@ type Sent struct {
 	// Mail is the rendered email, or nil if no email was sent to this
 	// recipient.
 	Mail *mail.Email
+	// Database is the message stored for this recipient, or nil if nothing
+	// was stored.
+	Database *DatabaseMessage
+	// Broadcast is the message broadcast to this recipient, or nil if nothing
+	// was broadcast.
+	Broadcast *BroadcastMessage
 	// Messages holds the package-channel messages sent to this recipient, in
 	// order.
 	Messages []any

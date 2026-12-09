@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/feature"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/notification"
 	"go.laravel.com/queue"
 	"go.laravel.com/session"
 	"go.laravel.com/workflow"
@@ -37,6 +38,7 @@ func TestFrameworkTableMigrationHelpers(t *testing.T) {
 			{Name: "0001_01_01_000003_create_sessions_table", Run: session.CreateTable},
 			{Name: "0001_01_01_000004_create_features_table", Run: feature.CreateTable},
 			{Name: "0001_01_01_000005_create_workflow_tables", Run: workflow.CreateTables},
+			{Name: "0001_01_01_000006_create_notifications_table", Run: notification.CreateTable},
 		},
 		Features:  []feature.Definition{flag},
 		Workflows: []any{sampleWorkflow{}},
@@ -70,6 +72,7 @@ func TestFrameworkTableMigrationHelpers(t *testing.T) {
 	}
 
 	client.AssertDatabaseCount("sessions", 0)
+	client.AssertDatabaseCount("notifications", 0)
 	client.AssertDatabaseCount("jobs", 1)
 	client.AssertDatabaseCount("failed_jobs", 0)
 	client.AssertDatabaseCount("job_batches", 0)

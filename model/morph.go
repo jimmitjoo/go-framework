@@ -19,6 +19,13 @@ func MorphName[T any]() string {
 	return morphNameOf(reflect.TypeFor[T]())
 }
 
+// MorphNameOf returns the morph type string of model type t, as [MorphName]
+// does, for reflection-based callers such as the database notification
+// channel.
+func MorphNameOf(t reflect.Type) string {
+	return morphNameOf(t)
+}
+
 func morphNameOf(t reflect.Type) string {
 	if named, ok := reflect.New(t).Interface().(interface{ MorphName() string }); ok {
 		return named.MorphName()
