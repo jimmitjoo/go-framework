@@ -66,6 +66,7 @@
     - [Hashing](hashing.md)
     - [Resetting Passwords](passwords.md)
     - [Social Login](social-login.md)
+    - [Two-Factor Authentication](two-factor.md)
 - ## Communication
     - [Mail](mail.md)
     - [Notifications](notifications.md)

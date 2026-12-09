@@ -29,7 +29,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel includes session-based authentication for checking passwords, keeping users logged in with the [session](session.md) and a "remember me" cookie, [resetting forgotten passwords](passwords.md), and [verifying email addresses](verification.md). Your application provides the pages and forms. If you'd like users to log in with Google, GitHub, or Microsoft, check out the [social login guide](social-login.md).
+Laravel includes session-based authentication for checking passwords, keeping users logged in with the [session](session.md) and a "remember me" cookie, [resetting forgotten passwords](passwords.md), and [verifying email addresses](verification.md). Users may protect their account with a code from an authenticator app through [two-factor authentication](two-factor.md). Your application provides the pages and forms. If you'd like users to log in with Google, GitHub, or Microsoft, check out the [social login guide](social-login.md).
 
 Authentication works through middleware and a set of user queries. The `auth.Session` middleware identifies the user for each request from the session cookie on `web` routes, while the queries load that user from storage, typically your `users` table. For API clients that send a token instead of a session cookie, you may write a [request guard](#stateless-authentication).
 
@@ -187,6 +187,7 @@ Laravel needs to know which routes serve a few core authentication pages, so it 
 | `dashboard`, or else `home` | The logged-in user's home | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
 | `password.reset` | The form that sets a new password | The link in [password reset emails](passwords.md#sending-reset-links) |
 | `password.confirm` | The page that asks the user for their password again | [`RequirePassword`](#confirming-the-password) |
+| `two-factor.login` | The page that asks for a two-factor code | [`Attempt`](two-factor.md#logging-in-with-a-code), for users with two-factor authentication on |
 | `verification.notice` | The page that asks the user to verify their email | [`RequireVerifiedEmail`](verification.md#requiring-a-verified-email) |
 | `verification.verify` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
 
@@ -710,6 +711,8 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 
 `RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423` with the message "Password confirmation required." A guest gets what `Authenticate` gives them.
 
+Functions that ask for a confirmation themselves, like those that turn [two-factor authentication](two-factor.md#turning-it-on) on and off, return `auth.ErrPasswordConfirmationRequired`, which `web.Fail` answers the same way.
+
 To send users to a different page for some routes, name its route in `Route`:
 
 ```go
@@ -841,7 +844,7 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, `UpdatePassword`, and `ConfirmPassword` return an error on those routes, and `RequirePassword` fails the request.
+A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, `UpdatePassword`, `ConfirmPassword`, and the [two-factor](two-factor.md) functions return an error on those routes, and `RequirePassword` fails the request.
 
 <a name="testing"></a>
 ## Testing
