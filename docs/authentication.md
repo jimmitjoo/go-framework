@@ -709,7 +709,7 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-`RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423` with the message "Password confirmation required." A guest gets what `Authenticate` gives them.
+`RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423`, and a JSON response carries the message "Password confirmation required." A guest gets what `Authenticate` gives them.
 
 Functions that ask for a confirmation themselves, like those that turn [two-factor authentication](two-factor.md#turning-it-on) on and off, return `auth.ErrPasswordConfirmationRequired`, which `web.Fail` answers the same way.
 
@@ -784,7 +784,7 @@ To use a shorter time for your most sensitive routes, set `Timeout` on the middl
 route.Middleware(auth.RequirePassword{Timeout: 5 * time.Minute}).Delete("/account", account.Destroy)
 ```
 
-The confirmation belongs to the session, so it ends when the user logs out or their session expires, and the user confirms on each device separately. Logging in doesn't count as a confirmation, and a new login forgets an earlier one. [Changing the password](#changing-a-password) keeps the confirmation on the current device.
+The confirmation belongs to the session, so it ends when the user logs out or their session expires, and the user confirms on each device separately. Logging in doesn't count as a confirmation, and a new login with `Attempt` or `Login` forgets an earlier one. [Changing the password](#changing-a-password) keeps the confirmation on the current device.
 
 To check for a confirmation yourself (for example, to decide whether a page shows a "confirm your password" prompt), call `auth.PasswordConfirmed`, which uses the time in `AUTH_PASSWORD_TIMEOUT`:
 
@@ -893,6 +893,8 @@ func TestUsersCanLogIn(t *testing.T) {
 To test a page behind [`RequirePassword`](#confirming-the-password) without posting to your confirmation page first, put the time of the confirmation in the session with `WithSession`:
 
 ```go
+import "go.laravel.com/auth"
+
 func TestBillingShowsTheInvoices(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
