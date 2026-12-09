@@ -655,6 +655,8 @@ func (Post) InTrash(q *model.Builder[Post]) *model.Builder[Post] {
 
 When both the scope and the clauses of a query choose, the clauses win. A through relationship skips soft deleted intermediate models, and a relationship with `of_many` picks its one row from those that aren't soft deleted, in both cases unless the relationship's scope asks for them.
 
+Writes to a join table, such as `model.Attach`, `model.Detach`, and `model.Sync`, work on a model's join rows whether or not the related model is soft deleted, so `model.Sync` also detaches a soft deleted model that isn't in its list.
+
 <a name="counting-related-models"></a>
 ### Counting related models
 

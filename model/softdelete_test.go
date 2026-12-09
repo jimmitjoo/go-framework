@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,7 @@ type Folder struct {
 	NotesMaxStars *int64    `model:"max=notes.stars"`
 	LatestNote    *Note     `model:"has_one,of_many=latest"`
 	Labels        []Label   `model:"belongs_to_many,table=trashtest_folder_label"`
+	NamedLabels   []Label   `model:"belongs_to_many,table=trashtest_folder_label,scope=Named"`
 	Stickers      []Sticker `model:"morph_many,name=stickable"`
 }
 
@@ -115,6 +117,9 @@ type Label struct {
 }
 
 func (Label) TableName() string { return "trashtest_labels" }
+
+// Named is a relationship scope that keeps every label the tests create.
+func (Label) Named(q *model.Builder[Label]) *model.Builder[Label] { return q.Where("name", "<>", "") }
 
 type Sticker struct {
 	ID            int64
@@ -1083,6 +1088,105 @@ func TestARelationshipsScopeChoosesTrashedModels(t *testing.T) {
 		}
 		if diff := cmp.Diff([]string{"Alpha", "Beta", "Gamma"}, names(inbox.TrashedNotes, noteTitle)); diff != "" {
 			t.Errorf("the notes that the clauses chose differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestAJoinToAnotherTableWithDeletedAtReadsTheModelsOwnColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, _ = trashable(t, conn)
+		ctx := conn.Context(t.Context())
+		joined := model.Query[Note]().Join("trashtest_folders", "trashtest_folders.id", "=", "trashtest_notes.folder_id")
+
+		// Old is live in a trashed folder, and Beta and Gone are trashed in
+		// live folders: the condition is on the notes' deleted_at only.
+		for name, test := range map[string]struct {
+			query *model.Builder[Note]
+			want  []string
+		}{
+			"join":              {joined, []string{"Alpha", "Gamma", "Old"}},
+			"join only trashed": {joined.OnlyTrashed(), []string{"Beta", "Gone"}},
+			"left join": {
+				model.Query[Note]().LeftJoin("trashtest_folders", "trashtest_folders.id", "=", "trashtest_notes.folder_id").
+					WhereRaw("trashtest_folders.deleted_at is not null"),
+				[]string{"Old"},
+			},
+		} {
+			got, err := test.query.Get(ctx)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if diff := cmp.Diff(test.want, names(got, noteTitle)); diff != "" {
+				t.Errorf("%s's notes differ (-want +got):\n%s", name, diff)
+			}
+		}
+		if n, err := joined.Count(ctx); err != nil || n != 3 {
+			t.Errorf("the join counts %d notes (%v), want 3", n, err)
+		}
+	})
+}
+
+func TestRouteLookupsLeaveOutTrashedModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		ctx := conn.Context(t.Context())
+		beta := request{ctx, map[string]string{"note": strconv.FormatInt(o.beta.ID, 10), "title": "Beta"}}
+
+		if _, err := model.FromRoute[Note](beta, "note"); !isNotFound(err) {
+			t.Errorf("FromRoute of a trashed note returned %v, want not found", err)
+		}
+		if _, err := model.FromRouteBy[Note](beta, "title", "title"); !isNotFound(err) {
+			t.Errorf("FromRouteBy of a trashed note returned %v, want not found", err)
+		}
+		if found, err := model.Query[Note]().OnlyTrashed().FromRoute(beta, "note"); err != nil || found.Title != "Beta" {
+			t.Errorf("FromRoute of only trashed notes found %+v (%v), want Beta", found, err)
+		}
+		if found, err := model.Query[Note]().WithTrashed().FromRouteBy(beta, "title", "title"); err != nil || found.ID != o.beta.ID {
+			t.Errorf("FromRouteBy with trashed notes found %+v (%v), want Beta", found, err)
+		}
+
+		// A nested route finds a trashed note only among its folder's.
+		if found, err := model.Related[Note](&o.inbox, "trashed_notes").FromRoute(beta, "note"); err != nil || found.Title != "Beta" {
+			t.Errorf("FromRoute through a relationship of trashed notes found %+v (%v), want Beta", found, err)
+		}
+		if _, err := model.Related[Note](&o.empty, "trashed_notes").FromRoute(beta, "note"); !isNotFound(err) {
+			t.Errorf("FromRoute through another folder's trashed notes returned %v, want not found", err)
+		}
+	})
+}
+
+func TestJoinRowWritesReachTheJoinRowsOfTrashedModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, o := trashable(t, conn)
+		ctx := conn.Context(t.Context())
+		joined := func() []int64 {
+			t.Helper()
+			ids, err := db.Table("trashtest_folder_label").On(conn).OrderBy("label_id").Pluck[int64](ctx, "label_id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ids
+		}
+
+		// The relationship reads only the live label, but a write of its join
+		// table works on every join row, with or without a scope.
+		for _, relation := range []string{"labels", "named_labels"} {
+			inbox, err := model.Query[Folder]().With(relation).Find(ctx, o.inbox.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff([]string{"work"}, names(slices.Concat(inbox.Labels, inbox.NamedLabels), labelName)); diff != "" {
+				t.Errorf("the folder's %s differ (-want +got):\n%s", relation, diff)
+			}
+			if _, err := model.Sync(ctx, &o.inbox, relation, []int64{o.work.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff([]int64{o.work.ID}, joined()); diff != "" {
+				t.Errorf("the join rows after Sync on %s differ (-want +got):\n%s", relation, diff)
+			}
+			if err := model.Attach(ctx, &o.inbox, relation, o.home.ID); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }
