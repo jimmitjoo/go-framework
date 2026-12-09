@@ -57,7 +57,6 @@ import (
 	"go.laravel.com/internal/authguard"
 	"go.laravel.com/internal/scope"
 	"go.laravel.com/model"
-	"go.laravel.com/schema"
 	"go.laravel.com/validation"
 	"go.laravel.com/web"
 )
@@ -77,7 +76,7 @@ const (
 
 // Passkey is a passkey that a user registered, stored in the passkeys table.
 // Its JSON form holds what a settings page lists: the ID, the name, and when
-// the passkey was created and last used.
+// the passkey was created, last updated, and last used.
 //
 // Query it like any model, such as to remove the passkeys of a deleted user:
 //
@@ -86,12 +85,15 @@ const (
 //		Where("user_id", "=", user.AuthIdentifier()).
 //		Delete(ctx)
 type Passkey struct {
+	// ID is the passkey's key in the passkeys table, which [Rename] and
+	// [Delete] take.
 	ID int64 `json:"id"`
-	// UserType and UserID name the user the passkey belongs to: the morph
-	// name of the user type, as [model.MorphName] returns it, and the
-	// user's [auth.Authenticatable] identifier.
+	// UserType is the morph name of the type of the user the passkey belongs
+	// to, as [model.MorphName] returns it.
 	UserType string `json:"-"`
-	UserID   string `json:"-"`
+	// UserID is the [auth.Authenticatable] identifier of the user the passkey
+	// belongs to.
+	UserID string `json:"-"`
 	// Name is what the user calls the passkey, such as "MacBook".
 	Name string `json:"name"`
 	// CredentialHash is the SHA-256 hash, in hex, of the ID that the user's
@@ -106,31 +108,15 @@ type Passkey struct {
 	Credential string `json:"-"`
 	// LastUsedAt is when the passkey last logged its user in.
 	LastUsedAt *time.Time `json:"last_used_at"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// CreatedAt is when the user registered the passkey.
+	CreatedAt time.Time `json:"created_at"`
+	// UpdatedAt is when the passkey was last saved: when it was registered,
+	// renamed, or last logged its user in.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TableName returns "passkeys".
 func (Passkey) TableName() string { return "passkeys" }
-
-// CreateTable creates the passkeys table that stores each user's passkeys.
-// Register it directly in database/migrations/migrations.go:
-//
-//	{Name: "2026_01_01_000000_create_passkeys_table", Run: passkey.CreateTable}
-func CreateTable(ctx context.Context) error {
-	return schema.Create(ctx, "passkeys", func(table *schema.Blueprint) {
-		table.ID()
-		table.String("user_type")
-		table.String("user_id")
-		table.String("name")
-		table.String("credential_hash").Length(64).Unique()
-		table.String("user_handle").Length(100)
-		table.Text("credential")
-		table.Timestamp("last_used_at").Nullable()
-		table.Timestamps()
-		table.Index("user_type", "user_id")
-	})
-}
 
 // Account is how a user's authenticator lists the account that a new passkey
 // belongs to.
@@ -185,7 +171,7 @@ func RegistrationOptions(r *web.Request, account Account) (jsontext.Value, error
 
 	creation, data, err := relyingParty.BeginRegistration(user, webauthn.WithExclusions(webauthn.Credentials(user.credentials).CredentialDescriptors()))
 	if err != nil {
-		return nil, fmt.Errorf("passkey: creating registration options: %w", err)
+		return nil, fmt.Errorf("passkey: the registration options couldn't be created: %w", err)
 	}
 	if err := remember(r, registrationKey, owner, data); err != nil {
 		return nil, err
@@ -210,7 +196,8 @@ func RegistrationOptions(r *web.Request, account Account) (jsontext.Value, error
 // with "The passkey could not be verified." on the credential field. When the
 // session holds no started registration for this user, or it started more
 // than five minutes ago, the message is "The passkey request has expired.
-// Please try again." Each started registration takes one answer.
+// Please try again." An answer takes the started registration out of the
+// session, whether it passes or not.
 //
 // Like [RegistrationOptions], Register needs a recently confirmed password,
 // and returns [auth.ErrPasswordConfirmationRequired] without one.
@@ -257,7 +244,7 @@ func Register(r *web.Request, name string, credential []byte) (*Passkey, error) 
 	}
 	record, err := json.Marshal(created)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("passkey: the new credential doesn't encode as JSON: %w", err)
 	}
 	stored := Passkey{
 		UserType:       owner.userType,
@@ -301,7 +288,7 @@ func LoginOptions(r *web.Request) (jsontext.Value, error) {
 
 	assertion, data, err := relyingParty.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
-		return nil, fmt.Errorf("passkey: creating login options: %w", err)
+		return nil, fmt.Errorf("passkey: the login options couldn't be created: %w", err)
 	}
 	if err := remember(r, loginKey, owner{}, data); err != nil {
 		return nil, err
@@ -332,13 +319,16 @@ func LoginOptions(r *web.Request) (jsontext.Value, error) {
 // [*web.InputError] with "The passkey could not be verified." on the
 // credential field. When the session holds no started login, or it started
 // more than five minutes ago, the message is "The passkey request has
-// expired. Please try again." Each started login takes one answer, so an
-// answer can't be replayed.
+// expired. Please try again." An answer takes the started login out of the
+// session, whether it passes or not. The session is the only record of the
+// challenge, so a copy of the session from before the answer still holds it.
 //
 // A security key counts its uses. When a passkey reports a count that isn't
 // higher than the last one seen, a copy of it may be in use, and Login
 // refuses it. Passkeys that sync between devices don't count, and are not
-// affected.
+// affected. Logins with one passkey run one at a time under a lock in the
+// application's cache, so the count is only compared reliably when every
+// server shares that cache.
 //
 // Login returns an error on routes without [auth.Session], and panics if r
 // has no authentication guard for type U.
@@ -413,7 +403,7 @@ func Login[U auth.Authenticatable](r *web.Request, credential []byte, remember b
 
 		record, err := json.Marshal(used)
 		if err != nil {
-			return err
+			return fmt.Errorf("passkey: the used credential doesn't encode as JSON: %w", err)
 		}
 		if err := model.Update(ctx, &stored, db.Values{"credential": string(record), "last_used_at": scope.Now(ctx)}); err != nil {
 			return err
@@ -424,8 +414,8 @@ func Login[U auth.Authenticatable](r *web.Request, credential []byte, remember b
 }
 
 // All returns the authenticated user's passkeys, oldest first, such as for a
-// settings page. It returns [auth.ErrUnauthenticated] for a guest, and panics
-// if r has no authentication guard.
+// settings page. It needs no session. It returns [auth.ErrUnauthenticated]
+// for a guest, and panics if r has no authentication guard.
 func All(r *web.Request) ([]Passkey, error) {
 	owner, err := ownerOf(r)
 	if err != nil {
@@ -438,7 +428,8 @@ func All(r *web.Request) ([]Passkey, error) {
 // Rename changes what the authenticated user calls their passkey with the
 // given ID, as a route parameter holds it. It returns a [*db.NotFoundError],
 // an HTTP 404, when the user has no such passkey, and
-// [auth.ErrUnauthenticated] for a guest.
+// [auth.ErrUnauthenticated] for a guest. It needs no session and no confirmed
+// password, and panics if r has no authentication guard.
 func Rename(r *web.Request, id, name string) error {
 	owner, err := ownerOf(r)
 	if err != nil {
@@ -597,7 +588,7 @@ type ceremony struct {
 func remember(r *web.Request, key string, o owner, data *webauthn.SessionData) error {
 	encoded, err := json.Marshal(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("passkey: the started ceremony doesn't encode as JSON: %w", err)
 	}
 	r.Session().Put(key, ceremony{UserType: o.userType, UserID: o.id, Data: string(encoded), StartedAt: scope.Now(r.Context()).Unix()})
 
