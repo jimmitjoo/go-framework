@@ -404,6 +404,17 @@ func parseCount(value string) (int, error) {
 	return n, nil
 }
 
+// parseSeconds reads a length of time in seconds, which a zero would turn into
+// an interval that's always over.
+func parseSeconds(value string) (int, error) {
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, errors.New("isn't a whole number of seconds from 1 up")
+	}
+
+	return n, nil
+}
+
 func parseSecure(value string) (Secure, error) {
 	secure, err := parseBool(value)
 	if err != nil {

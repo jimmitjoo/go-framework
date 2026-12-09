@@ -470,16 +470,15 @@ func TestReverbReadsTheServerAndOneApplication(t *testing.T) {
 
 func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 	env := config.NewEnv(map[string]string{
-		"APP_DEBUG":         "maybe",
-		"APP_CIPHER":        "des-ede3",
-		"SERVER_PORT":       "70000",
-		"SESSION_LIFETIME":  "-5",
-		"SESSION_SAME_SITE": "loose",
-		"LOG_LEVEL":         "verbose",
-		"LOG_CHANNEL":       "stderr,slack",
-		"BCRYPT_ROUNDS":     "40",
-		"DB_TIME_PRECISION": "9",
-
+		"APP_DEBUG":             "maybe",
+		"APP_CIPHER":            "des-ede3",
+		"SERVER_PORT":           "70000",
+		"SESSION_LIFETIME":      "-5",
+		"SESSION_SAME_SITE":     "loose",
+		"LOG_LEVEL":             "verbose",
+		"LOG_CHANNEL":           "stderr,slack",
+		"BCRYPT_ROUNDS":         "40",
+		"DB_TIME_PRECISION":     "9",
 		"AUTH_PASSWORD_TIMEOUT": "0",
 	})
 
