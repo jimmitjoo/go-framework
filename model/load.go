@@ -31,18 +31,21 @@ type load struct {
 }
 
 // A constraint adds a constrained load's clauses to the query of the
-// related models, and returns what to load into them.
-type constraint func(q *db.Query) (*db.Query, loading)
+// related models, and returns what to load into them, and which of them to
+// read when they soft delete. It's applied through schema.constrained, which
+// adds the condition on deleted_at.
+type constraint func(q *db.Query) (*db.Query, loading, trashedMode)
 
 func constrain[R any](query func(*Builder[R]) *Builder[R]) constraint {
-	return func(q *db.Query) (*db.Query, loading) {
+	return func(q *db.Query) (*db.Query, loading, trashedMode) {
 		var l loading
+		var mode trashedMode
 		q = q.Scope(func(q *db.Query) *db.Query {
 			b := query(&Builder[R]{schema: schemaOf[R](), query: q})
-			l = b.loading
+			l, mode = b.loading, b.trashed
 			return b.query
 		})
-		return q, l
+		return q, l, mode
 	}
 }
 
@@ -276,11 +279,8 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 			Select(append(r.columns(s, related), k.remote+" as laravel_parent")...).
 			WhereIn(k.remote, keys).
 			LimitPer(k.remote)
-		if g.query != nil {
-			var more loading
-			q, more = g.query(q)
-			nested = loading{slices.Concat(nested.loads, more.loads), more.aggregates}
-		}
+		q, more := related.constrained(q, g.query)
+		nested = loading{slices.Concat(nested.loads, more.loads), more.aggregates}
 		if err := q.GetInto(ctx, rows.Addr().Interface()); err != nil {
 			return err
 		}

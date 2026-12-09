@@ -135,8 +135,11 @@ type schema struct {
 	key            field
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
-	relations            []*relation
-	relationByName       map[string]*relation
+	// deletedAt is the DeletedAt *time.Time field of a model that soft
+	// deletes, or nil.
+	deletedAt      *field
+	relations      []*relation
+	relationByName map[string]*relation
 	// embeds are the fields tagged db:",embed", which span several columns.
 	embeds []embed
 	// model is the model's type: the type itself, or the model an element
@@ -260,6 +263,8 @@ func readSchema(t reflect.Type) *schema {
 			} else {
 				s.updatedAt = &field
 			}
+		case f.Column == "deleted_at" && field.typ == reflect.PointerTo(timeType):
+			s.deletedAt = &field
 		}
 	}
 	if s.key.Index == nil {

@@ -50,9 +50,22 @@ type Change struct {
 	New any
 }
 
-// Deleted is the event dispatched after [Delete] removes a model row. Model
-// holds the deleted record.
+// Deleted is the event dispatched after [Delete] removes a model row, or soft
+// deletes it when the model has a DeletedAt field, and after [ForceDelete]
+// removes it. Model holds the deleted record.
 type Deleted[T any] struct {
+	Model T
+}
+
+// Restored is the event dispatched after [Restore] brings back a soft deleted
+// model row. Model holds the restored record.
+type Restored[T any] struct {
+	Model T
+}
+
+// ForceDeleted is the event dispatched after [ForceDelete] removes a model
+// row, following its [Deleted] event. Model holds the removed record.
+type ForceDeleted[T any] struct {
 	Model T
 }
 

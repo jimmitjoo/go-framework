@@ -196,7 +196,7 @@ func (b *Builder[T]) ForPage(page, perPage int) *Builder[T] {
 func (b *Builder[T]) ChunkByIDDesc(ctx context.Context, size int) iter.Seq2[[]T, error] {
 	ctx = b.context(ctx)
 
-	return b.loaded(ctx, b.query.ChunkByIDDescFunc(ctx, size, b.schema.key.Column, b.get))
+	return b.loaded(ctx, b.scoped().ChunkByIDDescFunc(ctx, size, b.schema.key.Column, b.get))
 }
 
 // LazyByIDDesc iterates over matching models one by one, fetching batches of
@@ -216,5 +216,5 @@ func (b *Builder[T]) Cursor(ctx context.Context) iter.Seq2[T, error] {
 		}
 	}
 
-	return b.query.Cursor[T](b.context(ctx))
+	return b.scoped().Cursor[T](b.context(ctx))
 }

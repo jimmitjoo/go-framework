@@ -128,6 +128,20 @@ func (u UniqueRule[T]) WhereGroup(filter func(q *Builder[T]) *Builder[T]) Unique
 	return u
 }
 
+// WithoutTrashed leaves soft deleted rows out of the uniqueness check, so a
+// value that only a soft deleted row holds passes:
+//
+//	model.Unique[User]("email").WithoutTrashed()
+//
+// By default the check counts them, since a unique index does too. Only use
+// WithoutTrashed when the column's unique index leaves soft deleted rows out
+// as well. WithoutTrashed panics if T has no DeletedAt field.
+func (u UniqueRule[T]) WithoutTrashed() UniqueRule[T] {
+	u.lookup = u.lookup.withoutTrashed()
+
+	return u
+}
+
 // Message returns a copy of u that reports text when validation fails.
 func (u UniqueRule[T]) Message(text string) UniqueRule[T] {
 	u.lookup.message = text
@@ -209,6 +223,19 @@ func (e ExistsRule[T]) WhereGroup(filter func(q *Builder[T]) *Builder[T]) Exists
 	return e
 }
 
+// WithoutTrashed leaves soft deleted rows out of the existence check, so the
+// value of a soft deleted row fails:
+//
+//	model.Exists[Category]().WithoutTrashed()
+//
+// By default the check counts them. WithoutTrashed panics if T has no
+// DeletedAt field.
+func (e ExistsRule[T]) WithoutTrashed() ExistsRule[T] {
+	e.lookup = e.lookup.withoutTrashed()
+
+	return e
+}
+
 // Message returns a copy of e that reports text when validation fails.
 func (e ExistsRule[T]) Message(text string) ExistsRule[T] {
 	e.lookup.message = text
@@ -228,7 +255,16 @@ type ruleLookup[T any] struct {
 	column     string
 	message    string
 	ignoreCase bool
-	filters    []func(q *Builder[T]) *Builder[T]
+	// skipTrashed leaves soft deleted rows out of the lookup.
+	skipTrashed bool
+	filters     []func(q *Builder[T]) *Builder[T]
+}
+
+func (l ruleLookup[T]) withoutTrashed() ruleLookup[T] {
+	l.modelSchema().requireSoftDeletes("WithoutTrashed")
+	l.skipTrashed = true
+
+	return l
 }
 
 func (l ruleLookup[T]) modelSchema() *schema {
@@ -290,6 +326,9 @@ func (l ruleLookup[T]) check(ctx context.Context, f validation.Field, rule strin
 	}
 	for _, filter := range l.filters {
 		q = q.WhereGroup(filter)
+	}
+	if !l.skipTrashed {
+		q.trashed = withTrashed
 	}
 	found, err := q.Exists(ctx)
 	if err != nil || found != failIfFound {

@@ -49,10 +49,33 @@ type UpdatingHook interface {
 }
 
 // DeletingHook is implemented by models that run logic before [Delete] removes
-// a row. Deleting runs inside the delete transaction, and returning an error
-// aborts the deletion and returns that error to the caller.
+// a row, or soft deletes it when the model has a DeletedAt field, and before
+// [ForceDelete] removes it. Deleting runs inside the delete transaction, and
+// returning an error aborts the deletion and returns that error to the caller.
 type DeletingHook interface {
 	Deleting(ctx context.Context) error
+}
+
+// RestoringHook is implemented by models that run logic before [Restore]
+// brings back a soft deleted row. Restoring runs inside the restore
+// transaction, and returning an error leaves the row soft deleted and returns
+// that error to the caller.
+type RestoringHook interface {
+	Restoring(ctx context.Context) error
+}
+
+// ForceDeletingHook is implemented by models that run logic before
+// [ForceDelete] removes a row for good, such as deleting the files a post
+// owns, which a soft deleted post keeps:
+//
+//	func (p *Post) ForceDeleting(ctx context.Context) error {
+//		return storage.Delete(ctx, p.CoverPath)
+//	}
+//
+// ForceDeleting runs before Deleting, inside the delete transaction, and
+// returning an error aborts the deletion.
+type ForceDeletingHook interface {
+	ForceDeleting(ctx context.Context) error
 }
 
 // checkHooks panics when a pointer to t has a method named as a hook whose
@@ -63,6 +86,9 @@ func checkHooks(t reflect.Type) {
 		"Creating": reflect.TypeFor[CreatingHook](),
 		"Updating": reflect.TypeFor[UpdatingHook](),
 		"Deleting": reflect.TypeFor[DeletingHook](),
+
+		"Restoring":     reflect.TypeFor[RestoringHook](),
+		"ForceDeleting": reflect.TypeFor[ForceDeletingHook](),
 	} {
 		if m, ok := ptr.MethodByName(name); ok && !ptr.Implements(hook) {
 			want, _ := hook.MethodByName(name)
