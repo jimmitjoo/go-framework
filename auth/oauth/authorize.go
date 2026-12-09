@@ -57,7 +57,7 @@ type pending struct {
 //			return web.Fail(err)
 //		}
 //
-//		return web.View("oauth/authorize", authorization)
+//		return web.View("oauth.authorize", authorization)
 //	})
 //
 // The session keeps the request for ten minutes, until [Server.Approve] or
