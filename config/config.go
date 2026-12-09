@@ -51,6 +51,7 @@ type Config struct {
 	SMS         SMS
 	Slack       Slack
 	Hashing     Hashing
+	Auth        Auth
 	Social      Social
 	Queue       Queue
 	Redis       Redis
@@ -341,6 +342,7 @@ func FromEnv(env *Env) *Config {
 		SMS:         smsFromEnv(env),
 		Slack:       slackFromEnv(env),
 		Hashing:     hashingFromEnv(env),
+		Auth:        authFromEnv(env),
 		Social:      socialFromEnv(env),
 		Queue:       queueFromEnv(env),
 		Redis:       redisFromEnv(env),

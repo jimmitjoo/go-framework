@@ -120,8 +120,8 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 // RedirectIntended redirects the user to the URL saved in the session when
-// [Authenticate] or [RequireVerifiedEmail] intercepted their GET request, or
-// to fallback if no intended URL is stored:
+// [Authenticate], [RequireVerifiedEmail], or [RequirePassword] intercepted
+// their GET request, or to fallback if no intended URL is stored:
 //
 //	return auth.RedirectIntended("/dashboard")
 func RedirectIntended(fallback string) *web.Response {

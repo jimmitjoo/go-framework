@@ -9,7 +9,8 @@
 // Handlers log users in with [Attempt] or [Login], inspect the current user
 // with r.User, and log users out with [Logout]. Code below the handler reads
 // the authenticated user from context with [User]. Protect routes with
-// [Authenticate] or [Via], and check permissions with [Can] and [Authorize]
+// [Authenticate] or [Via], ask for the password again before sensitive pages
+// with [RequirePassword], and check permissions with [Can] and [Authorize]
 // using plain policy functions:
 //
 //	func UpdatePost(post *models.Post) auth.Ability[models.User] {
@@ -32,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"time"
 
 	"go.laravel.com/internal/authguard"
 	"go.laravel.com/urls"
@@ -49,6 +51,8 @@ type current interface {
 	updatePassword(ctx context.Context, password string) error
 	checkPassword(password string) bool
 	emailVerified() (verified, loggedIn bool)
+	confirmPassword(ctx context.Context, password string) error
+	passwordConfirmed(ctx context.Context, timeout time.Duration) (bool, error)
 }
 
 // User returns a copy of the authenticated user from ctx, or nil if the
