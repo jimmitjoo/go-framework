@@ -51,7 +51,6 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/internal/scope"
 	"go.laravel.com/model"
-	"go.laravel.com/schema"
 )
 
 // The grants that a [Client] can be registered with.
@@ -118,8 +117,10 @@ type Client struct {
 	Scopes string `json:"-"`
 	// RevokedAt is when [RevokeClient] ended the client, or nil.
 	RevokedAt *time.Time `json:"-"`
-	CreatedAt time.Time  `json:"-"`
-	UpdatedAt time.Time  `json:"-"`
+	// CreatedAt is when [CreateClient] registered the client.
+	CreatedAt time.Time `json:"-"`
+	// UpdatedAt is when the client's row was last saved.
+	UpdatedAt time.Time `json:"-"`
 }
 
 // TableName returns "oauth_clients".
@@ -147,6 +148,7 @@ func (c Client) allowsScope(name string) bool {
 // Token is an access token or a refresh token, stored in the oauth_tokens
 // table. [CurrentToken] returns the access token of a request.
 type Token struct {
+	// ID is the token's key in the oauth_tokens table.
 	ID int64 `json:"id"`
 	// Type is "access" or "refresh".
 	Type string `json:"type"`
@@ -158,12 +160,13 @@ type Token struct {
 	Family string `json:"-"`
 	// ClientID is the ID of the [Client] that the token was issued to.
 	ClientID string `json:"client_id"`
-	// UserType and UserID name the user that the client acts for: the morph
-	// name of the user type, as [model.MorphName] returns it, and the
-	// user's [auth.Authenticatable] identifier. Both are nil for a token of
-	// the client credentials grant, which stands for the client itself.
+	// UserType is the morph name of the type of the user that the client
+	// acts for, as [model.MorphName] returns it. It is nil for a token of the
+	// client credentials grant, which stands for the client itself.
 	UserType *string `json:"-"`
-	UserID   *string `json:"user_id"`
+	// UserID is the [auth.Authenticatable] identifier of the user that the
+	// client acts for. It is nil when UserType is.
+	UserID *string `json:"user_id"`
 	// Scopes are the token's scopes, separated by spaces.
 	Scopes string `json:"scopes"`
 	// ExpiresAt is when the token stops working.
@@ -171,8 +174,11 @@ type Token struct {
 	// RevokedAt is when the token was revoked or, for a refresh token,
 	// traded for a new one. Nil means neither.
 	RevokedAt *time.Time `json:"revoked_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// CreatedAt is when the token was issued.
+	CreatedAt time.Time `json:"created_at"`
+	// UpdatedAt is when the token's row was last saved, such as when it was
+	// revoked.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TableName returns "oauth_tokens".
@@ -203,59 +209,6 @@ type authCode struct {
 }
 
 func (authCode) TableName() string { return "oauth_auth_codes" }
-
-// CreateTables creates the oauth_clients, oauth_auth_codes, and oauth_tokens
-// tables. Register it directly in database/migrations/migrations.go:
-//
-//	{Name: "2026_01_01_000000_create_oauth_tables", Run: oauth.CreateTables}
-func CreateTables(ctx context.Context) error {
-	err := schema.Create(ctx, "oauth_clients", func(table *schema.Blueprint) {
-		table.String("id").Length(36).Primary()
-		table.String("name")
-		table.String("secret").Length(64).Nullable()
-		table.Text("redirects")
-		table.String("grants")
-		table.Text("scopes")
-		table.Timestamp("revoked_at").Nullable()
-		table.Timestamps()
-	})
-	if err != nil {
-		return err
-	}
-
-	err = schema.Create(ctx, "oauth_auth_codes", func(table *schema.Blueprint) {
-		table.ID()
-		table.String("code_hash").Length(64).Unique()
-		table.String("family").Length(32)
-		table.String("client_id").Length(36)
-		table.String("user_type")
-		table.String("user_id")
-		table.Text("scopes")
-		table.Text("redirect")
-		table.String("challenge").Length(64)
-		table.Timestamp("expires_at")
-		table.Timestamp("used_at").Nullable()
-		table.Timestamps()
-	})
-	if err != nil {
-		return err
-	}
-
-	return schema.Create(ctx, "oauth_tokens", func(table *schema.Blueprint) {
-		table.ID()
-		table.String("type").Length(16)
-		table.String("token_hash").Length(64).Unique()
-		table.String("family").Length(32).Index()
-		table.String("client_id").Length(36)
-		table.String("user_type").Nullable()
-		table.String("user_id").Nullable()
-		table.Text("scopes")
-		table.Timestamp("expires_at").Index()
-		table.Timestamp("revoked_at").Nullable()
-		table.Timestamps()
-		table.Index("client_id", "user_type", "user_id")
-	})
-}
 
 // NewClient describes a client for [CreateClient] to register.
 type NewClient struct {
@@ -349,7 +302,7 @@ func CreateClient(ctx context.Context, registration NewClient) (*Client, string,
 
 // RevokeClient ends the client with the given ID: it can't ask for access
 // or get tokens anymore, and the tokens it has stop working. The row stays
-// in the oauth_clients table, with RevokedAt set.
+// in the oauth_clients table, with [Client.RevokedAt] set.
 func RevokeClient(ctx context.Context, id string) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		now := scope.Now(ctx)
@@ -392,7 +345,10 @@ func (s Server[U]) RevokeAccess(ctx context.Context, user *U, clientID string) e
 //	s.Call("oauth:prune", oauth.Prune).Daily()
 //
 // Revoked tokens stay until they expire, since a revoked refresh token that
-// shows up again reveals a stolen one.
+// shows up again reveals a stolen one. Once a revoked token has expired and
+// Prune has removed it, its reuse is no longer noticed, even while newer
+// tokens of the same grant still work. The same goes for a used
+// authorization code.
 func Prune(ctx context.Context) error {
 	now := scope.Now(ctx)
 	if _, err := model.Query[authCode]().Where("expires_at", "<=", now).Delete(ctx); err != nil {
