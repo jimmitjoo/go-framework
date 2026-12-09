@@ -165,12 +165,16 @@ func (m *migrateRollbackCommand) Description() string {
 
 func (m *migrateRollbackCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&m.force, "force", false, "Run without asking in production")
-	flags.StringVar(&m.database, "database", "", "Roll back the connection with this `name`, instead of the default database")
+	database := "Roll back the connection with this `name`, instead of the default database"
+	if m.name == "migrate:refresh" {
+		database = "Refresh the connection with this `name`, instead of the default database"
+	}
+	flags.StringVar(&m.database, "database", "", database)
 	switch m.name {
 	case "migrate:rollback":
 		flags.IntVar(&m.step, "step", 0, "Roll back this `number` of migrations, instead of the last batch")
 	case "migrate:refresh":
-		flags.IntVar(&m.step, "step", 0, "Roll back and run again this `number` of migrations, instead of them all")
+		flags.IntVar(&m.step, "step", 0, "Roll back this `number` of migrations, instead of them all, before migrating")
 		flags.BoolVar(&m.seed, "seed", false, "Run the seeders after migrating")
 		flags.StringVar(&m.seeder, "seeder", "", "Run the seeder with this `name` after migrating")
 	}
