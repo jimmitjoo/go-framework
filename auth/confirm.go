@@ -77,9 +77,39 @@ func (m RequirePassword) Handle(r *web.Request, next web.Next) *web.Response {
 		return next(r)
 	}
 
-	route := cmp.Or(m.Route, "password.confirm")
+	return web.Fail(passwordRequired{route: m.Route})
+}
+
+// ErrPasswordConfirmationRequired is returned when the user has to confirm
+// their password before going on, by [RequirePassword] and by functions that
+// ask for it themselves, such as [EnableTwoFactor]. Browser requests redirect
+// to the route named "password.confirm" when one is registered, and GET
+// requests save the target URL in the session so [RedirectIntended] can
+// return the user there. Requests expecting JSON, and applications without
+// that route, receive HTTP 423 Locked.
+var ErrPasswordConfirmationRequired error = passwordRequired{}
+
+// passwordRequired sends the user to the page that asks for their password.
+type passwordRequired struct {
+	// route names that page, and "" means "password.confirm".
+	route string
+}
+
+func (passwordRequired) Error() string   { return "Password confirmation required." }
+func (passwordRequired) StatusCode() int { return http.StatusLocked }
+
+// Is matches [ErrPasswordConfirmationRequired] whichever page the error
+// names.
+func (passwordRequired) Is(target error) bool {
+	_, ok := target.(passwordRequired)
+
+	return ok
+}
+
+func (e passwordRequired) Respond(r *web.Request) *web.Response {
+	route := cmp.Or(e.route, "password.confirm")
 	if r.ExpectsJSON() || !urls.Has(r, route) {
-		return web.Fail(&web.Error{Status: http.StatusLocked, Message: "Password confirmation required."})
+		return nil
 	}
 	rememberIntended(r)
 

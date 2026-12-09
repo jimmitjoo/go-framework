@@ -44,9 +44,20 @@ type EmailVerifier[U any] interface {
 	MarkEmailAsVerified(ctx context.Context, user *U) error
 }
 
-// ModelUsers implements [Users] and [EmailVerifier] using the model package to
-// query U's database table. Users sign in by their email column, or by the
-// column configured in [ModelUsers.Username].
+// TwoFactorStore is an optional interface implemented by [Users] providers
+// (including [ModelUsers]) that persist two-factor authentication state for
+// [EnableTwoFactor], [ConfirmTwoFactor], [DisableTwoFactor],
+// [RegenerateRecoveryCodes], and [VerifyRecoveryCode].
+type TwoFactorStore[U any] interface {
+	// UpdateTwoFactor persists state for user, replacing all three of its
+	// fields, and updates the fields on user. A nil field clears the stored
+	// value.
+	UpdateTwoFactor(ctx context.Context, user *U, state TwoFactor) error
+}
+
+// ModelUsers implements [Users], [EmailVerifier], and [TwoFactorStore] using
+// the model package to query U's database table. Users sign in by their email
+// column, or by the column configured in [ModelUsers.Username].
 //
 // Embed ModelUsers in your own type and override Find and FindForLogin to
 // filter which accounts may sign in:
@@ -105,6 +116,17 @@ func (m ModelUsers[U]) UpdateRememberToken(ctx context.Context, user *U, token s
 // current application time.
 func (m ModelUsers[U]) MarkEmailAsVerified(ctx context.Context, user *U) error {
 	return model.Update(ctx, user, db.Values{"email_verified_at": scope.Now(ctx)})
+}
+
+// UpdateTwoFactor updates the two_factor_secret, two_factor_recovery_codes,
+// and two_factor_confirmed_at columns for user, writing NULL for the fields
+// of state that are nil.
+func (m ModelUsers[U]) UpdateTwoFactor(ctx context.Context, user *U, state TwoFactor) error {
+	return model.Update(ctx, user, db.Values{
+		"two_factor_secret":         state.Secret,
+		"two_factor_recovery_codes": state.RecoveryCodes,
+		"two_factor_confirmed_at":   state.ConfirmedAt,
+	})
 }
 
 // Found adapts a model query result to the [Users] contract, returning nil, nil

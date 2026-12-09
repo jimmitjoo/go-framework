@@ -1,5 +1,6 @@
 // Package auth handles user authentication, route protection, authorization
-// policies, password resets, and email verification.
+// policies, password resets, email verification, and two-factor
+// authentication.
 //
 // Append the [Session] middleware to the web middleware group after
 // StartSession to authenticate users with the session:
@@ -25,7 +26,8 @@
 //
 // Your user type is a struct, usually a model, that implements
 // [Authenticatable] with value receivers. Email verification also needs
-// [MustVerifyEmail].
+// [MustVerifyEmail], and two-factor authentication, which [EnableTwoFactor]
+// turns on for a user, needs [TwoFactorAuthenticatable].
 package auth
 
 import (
@@ -53,6 +55,12 @@ type current interface {
 	emailVerified() (verified, loggedIn bool)
 	confirmPassword(ctx context.Context, password string) error
 	passwordConfirmed(ctx context.Context, timeout time.Duration) (bool, error)
+	enableTwoFactor(ctx context.Context, account string) (TwoFactorSetup, error)
+	confirmTwoFactor(ctx context.Context, code string) ([]string, error)
+	regenerateRecoveryCodes(ctx context.Context) ([]string, error)
+	disableTwoFactor(ctx context.Context) error
+	twoFactorPending(ctx context.Context) bool
+	completeTwoFactor(ctx context.Context, code string, recovery bool) error
 }
 
 // User returns a copy of the authenticated user from ctx, or nil if the

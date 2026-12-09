@@ -311,6 +311,8 @@ The handler finds a returning user by their ID at the provider, which stays the 
 
 The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, `findOrCreateUser` returns no user, and the handler sends the user back to the login page with a message instead. The handler flashes the message with [`inertia.Flash`](inertia.md#flash-data), so the login page receives it.
 
+`auth.Login` never asks for a [two-factor code](two-factor.md). If your users can turn on two-factor authentication, log them in with [`auth.LoginWithTwoFactor`](two-factor.md#logging-in-a-user-you-already-have) instead.
+
 <a name="linking-existing-accounts"></a>
 ### Linking existing accounts
 
