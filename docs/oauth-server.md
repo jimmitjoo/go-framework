@@ -219,7 +219,7 @@ The view shows the client's name and the scopes, with one form for each answer:
 </form>
 ```
 
-The session keeps the request for ten minutes. `Server.Approve` sends the user back to the client's callback with an authorization `code` and the client's `state`. `Server.Deny` sends them back with `error=access_denied`. Each request takes one answer, and the answer must come from the user who was asked.
+The session keeps the request for ten minutes. `Server.Approve` sends the user back to the client's callback with an authorization `code` and the client's `state`. `Server.Deny` sends them back with `error=access_denied`. An answer takes the request out of the session, and it must come from the user who was asked. The session holds one request at a time, so when a user opens a second consent page before answering the first, the answer goes to the second.
 
 <a name="skipping-the-question"></a>
 ### Skipping the question
@@ -327,7 +327,7 @@ route.Middleware(oauthpages.Server.Bearer()).Group(func(route *routing.Router) {
 })
 ```
 
-Behind the middleware, the token's user is logged in for the request, just as with a [request guard](authentication.md#stateless-authentication): `r.User`, `auth.User`, and [policies](authorization.md) all work. The user is found with your application's [`auth.Users`](authentication.md#finding-users-yourself), so a user it leaves out, such as a suspended one, has no working tokens.
+Behind the middleware, the token's user is logged in for the request, just as with a [request guard](authentication.md#stateless-authentication): `r.User`, `auth.User`, and [policies](authorization.md) all work. The user is found with your application's [`auth.Users`](authentication.md#finding-users-yourself), so the tokens of a user it leaves out, such as a suspended one, don't work behind `Server.Bearer`.
 
 ```go
 func Me(r *web.Request) *web.Response {
@@ -361,7 +361,7 @@ The token's `ClientID` names the client that sent the request.
 <a name="routes-for-machines"></a>
 ### Routes for machines
 
-A token of the client credentials grant has no user, so `Server.Bearer` refuses it. For routes that serve other machines, use `Server.Client`. It lets in any working access token with the given scopes, and logs in no user:
+A token of the client credentials grant has no user, so `Server.Bearer` refuses it. For routes that serve other machines, use `Server.Client`. It lets in any working access token with the given scopes, logs in no user, and doesn't look up the user of a token that has one:
 
 ```go
 route.Middleware(oauthpages.Server.Client("stats:read")).Get("/stats", stats.Show)
@@ -378,7 +378,7 @@ POST /oauth/revoke
 client_id=0197a0c8-3a52-7c1e-9d5b-2f6f0d0a4b11&token=K7P2XW...
 ```
 
-Revoking a refresh token also ends the access tokens of its grant. Revoking an access token ends that token alone. The response is an HTTP 200 whether or not the token was known, and a token of another client is left alone.
+Revoking a refresh token that still works also ends the access tokens of its grant. Revoking an access token ends that token alone. A token that was already revoked, or a refresh token that was already traded for a new one, is left as it is, along with the newer tokens of its grant. The response is an HTTP 200 whether or not the token was known, and a token of another client is left alone.
 
 Your users should be able to take back what they approved. `Server.RevokeAccess` ends every token that a client has for a user, which a settings page may call:
 
@@ -386,16 +386,18 @@ Your users should be able to take back what they approved. `Server.RevokeAccess`
 err := Server.RevokeAccess(r, r.User[models.User](), r.PathValue("client"))
 ```
 
-To list the clients that a user has approved, query the `oauth.Token` model:
+To list the clients that a user has approved, query the `oauth.Token` model for the user's tokens that still work:
 
 ```go
 tokens, err := model.Query[oauth.Token]().
 	Where("user_type", "=", model.MorphName[models.User]()).
 	Where("user_id", "=", user.AuthIdentifier()).
-	Where("type", "=", "refresh").
 	WhereNull("revoked_at").
+	Where("expires_at", ">", date.Now(ctx)).
 	Get(ctx)
 ```
+
+Each row is one token, so a client with an access token and a refresh token appears twice. Collect the `ClientID` of each row to get the clients.
 
 <a name="pruning-tokens"></a>
 ## Pruning tokens
@@ -406,7 +408,7 @@ Expired codes and tokens stay in the database until you remove them. `oauth.Prun
 s.Call("oauth:prune", oauth.Prune).Daily()
 ```
 
-Revoked tokens stay until they expire, since a revoked refresh token that shows up again is how the server notices a stolen one.
+Revoked tokens stay until they expire, since a revoked refresh token that shows up again is how the server notices a stolen one. Once a revoked token has expired and `Prune` has removed it, the server no longer notices its reuse, even while newer tokens of the same grant still work.
 
 <a name="testing"></a>
 ## Testing
