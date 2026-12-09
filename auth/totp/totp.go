@@ -74,9 +74,11 @@ func (a Algorithm) hash() func() hash.Hash {
 type Params struct {
 	// Algorithm is the HMAC's hash function. It defaults to [SHA1].
 	Algorithm Algorithm
-	// Digits is the length of a code, from 6 to 8. Zero defaults to 6.
+	// Digits is the length of a code, from 6 to 8. Zero defaults to 6. Any
+	// other value panics when the Params are used.
 	Digits int
-	// Period is how long one code lasts. Zero defaults to thirty seconds.
+	// Period is how long one code lasts. Zero defaults to thirty seconds. A
+	// period under a second panics when the Params are used.
 	Period time.Duration
 }
 
@@ -109,7 +111,8 @@ func URL(issuer, account, secret string) string {
 }
 
 // Code returns the code for the base32 secret at time at, zero-padded to
-// [Params.Digits]. It returns an error when secret is empty or isn't base32.
+// [Params.Digits]. It returns an error when secret is empty or isn't base32,
+// and panics if [Params.Digits] or [Params.Period] is out of range.
 func (p Params) Code(secret string, at time.Time) (string, error) {
 	key, err := decodeSecret(secret)
 	if err != nil {
@@ -127,7 +130,8 @@ func (p Params) Code(secret string, at time.Time) (string, error) {
 // On a match, step is the time step the code belongs to. A code can be
 // replayed for as long as its step is accepted, so remember the step and
 // refuse a code whose step was already used. Spaces in code are ignored.
-// Verify returns false for a secret that is empty or isn't base32.
+// Verify returns false for a secret that is empty or isn't base32, and
+// panics if [Params.Digits] or [Params.Period] is out of range.
 func (p Params) Verify(secret, code string, at time.Time, skew int) (step int64, ok bool) {
 	key, err := decodeSecret(secret)
 	if err != nil {
@@ -157,7 +161,8 @@ func (p Params) Verify(secret, code string, at time.Time, skew int) (step int64,
 // label separates them with one.
 //
 // The URL contains the secret, so show it only to the user it belongs to and
-// keep it out of logs.
+// keep it out of logs. URL panics if [Params.Digits] or [Params.Period] is
+// out of range.
 func (p Params) URL(issuer, account, secret string) string {
 	issuer, account = strings.ReplaceAll(issuer, ":", ""), strings.ReplaceAll(account, ":", "")
 	query := url.Values{
