@@ -53,13 +53,16 @@ var confirmLimit = rate.PerMinute(5)
 // with [ConfirmPassword].
 //
 // RequirePassword needs a session, so it fails the request on stateless
-// routes that [Via] authenticates.
+// routes that [Via] authenticates. The session holds only the time of the
+// confirmation, not who confirmed, so on a route with a session it counts
+// for the user that [Via] authenticates too.
 type RequirePassword struct {
 	// Route names the page that asks for the password. An empty string
 	// defaults to "password.confirm".
 	Route string
-	// Timeout is how long a confirmation lasts on these routes. Zero defaults
-	// to AUTH_PASSWORD_TIMEOUT, which is three hours unless set.
+	// Timeout is how long a confirmation lasts on these routes. Zero or a
+	// negative duration defaults to AUTH_PASSWORD_TIMEOUT, which is three
+	// hours unless set.
 	Timeout time.Duration
 }
 
@@ -150,7 +153,8 @@ func PasswordConfirmed(r *web.Request) bool {
 }
 
 // passwordConfirmed reports whether the user confirmed their password
-// within timeout, or within the application's setting when timeout is zero.
+// within timeout, or within the application's setting when timeout is zero
+// or negative.
 func (g *guard[U]) passwordConfirmed(ctx context.Context, timeout time.Duration) (bool, error) {
 	if g.userID() == "" {
 		return false, ErrUnauthenticated

@@ -114,10 +114,15 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 // ("email" by default), so browsers redirect back to the login form. Checking a
 // wrong password takes the same time as an unknown identifier.
 //
-// On success, Attempt regenerates the session ID and upgrades the stored
-// password hash if its bcrypt cost factor differs from BCRYPT_ROUNDS. Attempt
-// returns an error on routes without [Session], and panics if r has no
-// authentication guard.
+// A user whose type implements [TwoFactorAuthenticatable] and who has
+// two-factor authentication on is not logged in yet. Attempt keeps the login
+// in the session and returns [ErrTwoFactorRequired], until [VerifyTwoFactor]
+// or [VerifyRecoveryCode] finishes it.
+//
+// When the credentials match, Attempt upgrades the stored password hash if
+// its bcrypt cost factor differs from BCRYPT_ROUNDS, and when it logs the user
+// in, it regenerates the session ID. Attempt returns an error on routes
+// without [Session], and panics if r has no authentication guard.
 func Attempt(r *web.Request, login, password string, remember bool) error {
 	return currentOf(r.Context()).attempt(r.Context(), login, password, remember)
 }

@@ -377,7 +377,7 @@ On PostgreSQL and SQLite, text comparisons are case-sensitive, so `Taylor@exampl
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
 
-`Attempt` calls `auth.Validate`, then `auth.Login`. When you'd like to decide what a failed login does, call both functions yourself. `Validate` returns the user whose email and password match, without logging them in, or nil.
+`Attempt` calls `auth.Validate`, then logs the user in as `auth.Login` does, or starts the [two-factor challenge](two-factor.md#logging-in-with-a-code) for a user who has it on. When you'd like to decide what a failed login does, call both functions yourself. `Validate` returns the user whose email and password match, without logging them in, or nil.
 
 For example, say your `users` table has a nullable `suspended_at` column, which your `User` holds in a `SuspendedAt *time.Time` field. This handler, for the `Login` form [above](#attempting-a-login), logs failed attempts and tells suspended users why they can't log in:
 
@@ -417,6 +417,8 @@ func Store(r *web.Request) *web.Response {
 	return auth.RedirectIntended("/dashboard")
 }
 ```
+
+`auth.Login` never asks for a two-factor code. If your users can turn on [two-factor authentication](two-factor.md), call [`auth.LoginWithTwoFactor`](two-factor.md#logging-in-a-user-you-already-have) here instead.
 
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
@@ -709,7 +711,7 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-`RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423` with the message "Password confirmation required." A guest gets what `Authenticate` gives them.
+`RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423`, and a JSON response carries the message "Password confirmation required." A guest gets what `Authenticate` gives them.
 
 Functions that ask for a confirmation themselves, like those that turn [two-factor authentication](two-factor.md#turning-it-on) on and off or [add a passkey](passkeys.md#adding-a-passkey), return `auth.ErrPasswordConfirmationRequired`, which `web.Fail` answers the same way.
 
@@ -784,7 +786,7 @@ To use a shorter time for your most sensitive routes, set `Timeout` on the middl
 route.Middleware(auth.RequirePassword{Timeout: 5 * time.Minute}).Delete("/account", account.Destroy)
 ```
 
-The confirmation belongs to the session, so it ends when the user logs out or their session expires, and the user confirms on each device separately. Logging in doesn't count as a confirmation, and a new login forgets an earlier one. [Changing the password](#changing-a-password) keeps the confirmation on the current device.
+The confirmation belongs to the session, so it ends when the user logs out or their session expires, and the user confirms on each device separately. Logging in doesn't count as a confirmation, and a new login with `Attempt` or `Login` forgets an earlier one. [Changing the password](#changing-a-password) keeps the confirmation on the current device.
 
 To check for a confirmation yourself (for example, to decide whether a page shows a "confirm your password" prompt), call `auth.PasswordConfirmed`, which uses the time in `AUTH_PASSWORD_TIMEOUT`:
 
@@ -893,6 +895,8 @@ func TestUsersCanLogIn(t *testing.T) {
 To test a page behind [`RequirePassword`](#confirming-the-password) without posting to your confirmation page first, put the time of the confirmation in the session with `WithSession`:
 
 ```go
+import "go.laravel.com/auth"
+
 func TestBillingShowsTheInvoices(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)

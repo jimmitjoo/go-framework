@@ -196,7 +196,7 @@ if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil 
 return auth.RedirectIntendedRoute("dashboard")
 ```
 
-`web.Fail` then redirects the browser to your `two-factor.login` page. A request that expects JSON, or an application without that route, gets a `409` whose JSON body has `two_factor` set to `true`, so a client of your own can show its code form:
+`web.Fail` then redirects the browser to your `two-factor.login` page, or shows a `409` error page in an application without that route. A request that expects JSON gets a `409` whose JSON body has `two_factor` set to `true`, so a client of your own can show its code form:
 
 ```json
 {
@@ -205,7 +205,7 @@ return auth.RedirectIntendedRoute("dashboard")
 }
 ```
 
-Until the code arrives the user is still a guest, so `Authenticate` keeps them out of every protected page. The started login waits for ten minutes. After that, the user enters their password again.
+Until the code arrives the login hasn't happened: a guest is still a guest, so `Authenticate` keeps them out of every protected page, and a session that was already logged in keeps the user it had. The started login waits for ten minutes. After that, the user enters their password again.
 
 <a name="the-challenge-page"></a>
 ### The challenge page
@@ -282,7 +282,7 @@ if err := auth.LoginWithTwoFactor(r, user, form.Remember); err != nil {
 
 It logs the user in like `Login`, unless their account has two-factor authentication on. Then it starts the challenge and returns `auth.ErrTwoFactorRequired`, as `Attempt` does.
 
-A user whom a ["remember me" cookie](authentication.md#remembering-users) logs back in isn't asked for a code: the cookie is only given out once a code has passed. Neither is a user who logs in with a [passkey](passkeys.md#passkeys-and-two-factor-authentication), which is two factors in itself.
+A user whom a ["remember me" cookie](authentication.md#remembering-users) logs back in isn't asked for a code. A login that starts after two-factor authentication is on only gives the cookie out once a code has passed, but a cookie from before the user turned it on keeps logging them in without one. A user who logs in with a [passkey](passkeys.md#passkeys-and-two-factor-authentication), which is two factors in itself, isn't asked for a code either.
 
 <a name="recovery-codes"></a>
 ## Recovery codes

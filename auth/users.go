@@ -46,8 +46,8 @@ type EmailVerifier[U any] interface {
 
 // TwoFactorStore is an optional interface implemented by [Users] providers
 // (including [ModelUsers]) that persist two-factor authentication state for
-// [EnableTwoFactor], [ConfirmTwoFactor], [DisableTwoFactor], and recovery
-// codes.
+// [EnableTwoFactor], [ConfirmTwoFactor], [DisableTwoFactor],
+// [RegenerateRecoveryCodes], and [VerifyRecoveryCode].
 type TwoFactorStore[U any] interface {
 	// UpdateTwoFactor persists state for user, replacing all three of its
 	// fields, and updates the fields on user. A nil field clears the stored
@@ -55,9 +55,9 @@ type TwoFactorStore[U any] interface {
 	UpdateTwoFactor(ctx context.Context, user *U, state TwoFactor) error
 }
 
-// ModelUsers implements [Users], [EmailVerifier], and [TwoFactorStore] using the model package to
-// query U's database table. Users sign in by their email column, or by the
-// column configured in [ModelUsers.Username].
+// ModelUsers implements [Users], [EmailVerifier], and [TwoFactorStore] using
+// the model package to query U's database table. Users sign in by their email
+// column, or by the column configured in [ModelUsers.Username].
 //
 // Embed ModelUsers in your own type and override Find and FindForLogin to
 // filter which accounts may sign in:

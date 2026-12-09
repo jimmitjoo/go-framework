@@ -1,5 +1,6 @@
 // Package auth handles user authentication, route protection, authorization
-// policies, password resets, and email verification.
+// policies, password resets, email verification, and two-factor
+// authentication.
 //
 // Append the [Session] middleware to the web middleware group after
 // StartSession to authenticate users with the session:
@@ -25,7 +26,8 @@
 //
 // Your user type is a struct, usually a model, that implements
 // [Authenticatable] with value receivers. Email verification also needs
-// [MustVerifyEmail].
+// [MustVerifyEmail], and two-factor authentication, which [EnableTwoFactor]
+// turns on for a user, needs [TwoFactorAuthenticatable].
 package auth
 
 import (
