@@ -64,6 +64,7 @@
     - [Email Verification](verification.md)
     - [Encryption](encryption.md)
     - [Hashing](hashing.md)
+    - [Passkeys](passkeys.md)
     - [Resetting Passwords](passwords.md)
     - [Social Login](social-login.md)
     - [Two-Factor Authentication](two-factor.md)

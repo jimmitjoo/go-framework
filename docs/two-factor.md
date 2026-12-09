@@ -282,7 +282,7 @@ if err := auth.LoginWithTwoFactor(r, user, form.Remember); err != nil {
 
 It logs the user in like `Login`, unless their account has two-factor authentication on. Then it starts the challenge and returns `auth.ErrTwoFactorRequired`, as `Attempt` does.
 
-A user whom a ["remember me" cookie](authentication.md#remembering-users) logs back in isn't asked for a code: the cookie is only given out once a code has passed.
+A user whom a ["remember me" cookie](authentication.md#remembering-users) logs back in isn't asked for a code: the cookie is only given out once a code has passed. Neither is a user who logs in with a [passkey](passkeys.md#passkeys-and-two-factor-authentication), which is two factors in itself.
 
 <a name="recovery-codes"></a>
 ## Recovery codes
