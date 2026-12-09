@@ -30,6 +30,7 @@ type Authorization struct {
 
 // Scope is a scope that a client asks for.
 type Scope struct {
+	// Name is the scope's name, as the client sent it, such as "orders:read".
 	Name string `json:"name"`
 	// Description is the scope's description in [Server.Scopes].
 	Description string `json:"description"`
@@ -144,7 +145,9 @@ func (s Server[U]) Authorize(r *web.Request) (*Authorization, error) {
 // keeps another site from approving for the user.
 //
 // The answer is for the request that [Server.Authorize] left in the session,
-// and each request takes one answer. Approve fails with an HTTP 400 when
+// and takes it out of the session. The session holds one request at a time,
+// so a later call to [Server.Authorize] replaces an earlier one, and the
+// answer goes to the latest. Approve fails with an HTTP 400 when
 // there is none, when it has waited more than ten minutes, or when another
 // user logged in since. A guest fails with [auth.ErrUnauthenticated].
 func (s Server[U]) Approve(r *web.Request) *web.Response {
@@ -189,7 +192,7 @@ func (s Server[U]) Deny(r *web.Request) *web.Response {
 }
 
 // answered takes the question that waits for the logged-in user out of the
-// session, so it gets one answer.
+// session, so the session doesn't answer it a second time.
 func answered(r *web.Request, operation string) (pending, error) {
 	if err := requireSession(r, operation); err != nil {
 		return pending{}, err

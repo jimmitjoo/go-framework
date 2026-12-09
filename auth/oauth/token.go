@@ -215,7 +215,7 @@ func (s Server[U]) credentials(r *web.Request, client *Client) (*Issued, error) 
 func (s Server[U]) Issue(ctx context.Context, client *Client, user *U, scopes ...string) (*Issued, error) {
 	names, ok := s.scopes(strings.Join(scopes, " "), client)
 	if !ok {
-		return nil, fmt.Errorf("oauth: Issue was given the scopes %q, but the server or the client %s doesn't have them all", scopes, client.Name)
+		return nil, fmt.Errorf("oauth: Issue was given the scopes %q, but the server or the client `%s` doesn't have them all", scopes, client.Name)
 	}
 	userType, userID := model.MorphName[U](), (*user).AuthIdentifier()
 

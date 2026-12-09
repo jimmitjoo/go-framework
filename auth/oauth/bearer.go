@@ -20,8 +20,8 @@ import (
 // The token must have every one of the given scopes. Behind the middleware,
 // [auth.User], r.User, [auth.Can], and [auth.Authorize] read the token's
 // user, as with [auth.Via], and [CurrentToken] returns the token. The user
-// is found with the application's [auth.Users], so a user it leaves out has
-// no working tokens.
+// is found with the application's [auth.Users], so the tokens of a user it
+// leaves out don't work behind Bearer.
 //
 // A request without a token that works gets an HTTP 401: no token, an
 // unknown, expired, or revoked one, a refresh token, or a token of the
@@ -37,8 +37,9 @@ func (s Server[U]) Bearer(scopes ...string) web.Middleware {
 //
 //	route.Middleware(Server.Client("stats:read")).Get("/stats", stats.Show)
 //
-// It logs in no user. [CurrentToken] returns the token, whose ClientID names
-// the client. Requests are refused as by [Server.Bearer].
+// It logs in no user, and doesn't look up the user of a token that has one.
+// [CurrentToken] returns the token, whose [Token.ClientID] names the client.
+// Requests are refused as by [Server.Bearer].
 func (s Server[U]) Client(scopes ...string) web.Middleware {
 	return bearer[U]{scopes: scopes}
 }
