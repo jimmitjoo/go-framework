@@ -51,6 +51,7 @@ type Config struct {
 	SMS         SMS
 	Slack       Slack
 	Hashing     Hashing
+	Auth        Auth
 	Social      Social
 	Queue       Queue
 	Redis       Redis
@@ -353,6 +354,7 @@ func FromEnv(env *Env) *Config {
 		SMS:         smsFromEnv(env),
 		Slack:       slackFromEnv(env),
 		Hashing:     hashingFromEnv(env),
+		Auth:        authFromEnv(env),
 		Social:      socialFromEnv(env),
 		Queue:       queueFromEnv(env),
 		Redis:       redisFromEnv(env),
@@ -410,6 +412,17 @@ func parseCount(value string) (int, error) {
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 0 {
 		return 0, errors.New("isn't a whole number of zero or more")
+	}
+
+	return n, nil
+}
+
+// parseSeconds reads a length of time in seconds, which a zero would turn into
+// an interval that's always over.
+func parseSeconds(value string) (int, error) {
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, errors.New("isn't a whole number of seconds from 1 up")
 	}
 
 	return n, nil

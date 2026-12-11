@@ -84,9 +84,10 @@ func (RequireVerifiedEmail) Handle(r *web.Request, next web.Next) *web.Response 
 //
 // Once authenticated, [User], r.User, [Can], and [Authorize] read the guard's
 // user. Routes using Via do not require a session, so [Attempt], [Login],
-// [Logout], and [UpdatePassword] return an error on stateless routes. Password
-// resets and [VerifyEmail] still work using the application's configured
-// [Users] provider.
+// [Logout], [UpdatePassword], and [ConfirmPassword] return an error on
+// stateless routes, and [RequirePassword] fails the request. Password resets
+// and [VerifyEmail] still work using the application's configured [Users]
+// provider.
 func Via[U Authenticatable](user func(r *web.Request) (*U, error)) web.Middleware {
 	return via[U]{user}
 }
@@ -120,8 +121,8 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 // RedirectIntended redirects the user to the URL saved in the session when
-// [Authenticate] or [RequireVerifiedEmail] intercepted their GET request, or
-// to fallback if no intended URL is stored:
+// [Authenticate], [RequireVerifiedEmail], or [RequirePassword] intercepted
+// their GET request, or to fallback if no intended URL is stored:
 //
 //	return auth.RedirectIntended("/dashboard")
 func RedirectIntended(fallback string) *web.Response {

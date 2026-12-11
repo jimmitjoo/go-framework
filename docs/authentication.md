@@ -19,6 +19,10 @@
 - [Logging out](#logging-out)
     - [Logging out other devices](#logging-out-other-devices)
 - [Changing a password](#changing-a-password)
+- [Confirming the password](#confirming-the-password)
+    - [Protecting routes with a confirmation](#protecting-routes-with-a-confirmation)
+    - [The confirmation page](#the-confirmation-page)
+    - [How long a confirmation lasts](#how-long-a-confirmation-lasts)
 - [Stateless authentication](#stateless-authentication)
 - [Testing](#testing)
 
@@ -186,6 +190,7 @@ Laravel needs to know which routes serve a few core authentication pages, so it 
 | `login` | The login page | [`Authenticate`](#redirecting-guests), for guests |
 | `dashboard`, or else `home` | The logged-in user's home | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
 | `password.reset` | The form that sets a new password | The link in [password reset emails](passwords.md#sending-reset-links) |
+| `password.confirm` | The page that asks the user for their password again | [`RequirePassword`](#confirming-the-password) |
 | `verification.notice` | The page that asks the user to verify their email | [`RequireVerifiedEmail`](verification.md#requiring-a-verified-email) |
 | `verification.verify` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
 
@@ -692,6 +697,112 @@ The form's [`Authorize`](validation.md#authorizing-the-request) method sends a g
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, like from a command.
 
+<a name="confirming-the-password"></a>
+## Confirming the password
+
+Some pages are sensitive enough that being logged in shouldn't be all it takes to reach them, like the page that deletes the account or the one that shows billing details. For these pages, you may ask the user to type their password again, even though they're already logged in. Laravel remembers the confirmation in the session for a while, so the user isn't asked on every sensitive page they visit.
+
+You write two routes: one that shows a page asking for the password, and one that the page's form posts to. Laravel provides the middleware that sends users to that page, and the function that checks the password.
+
+<a name="protecting-routes-with-a-confirmation"></a>
+### Protecting routes with a confirmation
+
+The `auth.RequirePassword` middleware lets a user through when they confirmed their password recently. Attach it to the routes that need it, inside the group that `Authenticate` protects:
+
+```go
+route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+	route.Get("/dashboard", dashboard.Show).Name("dashboard")
+
+	route.Middleware(auth.RequirePassword{}).Group(func(route *routing.Router) {
+		route.Get("/settings/billing", billing.Show)
+		route.Delete("/account", account.Destroy)
+	})
+})
+```
+
+`RequirePassword` sends a user who hasn't confirmed their password to the route named [`password.confirm`](#naming-pages). If the user was visiting a page with `GET`, it stores that page's URL in the session, so `auth.RedirectIntended` can send them there once they confirm. A request that expects JSON, or an application without a `password.confirm` route, gets a `423`, and a JSON response carries the message "Password confirmation required." A guest gets what `Authenticate` gives them.
+
+To send users to a different page for some routes, name its route in `Route`:
+
+```go
+route.Middleware(auth.RequirePassword{Route: "admin.password.confirm"}).Group(admin)
+```
+
+<a name="the-confirmation-page"></a>
+### The confirmation page
+
+Give the page that asks for the password the name `password.confirm`, and post its form to a handler that calls `auth.ConfirmPassword`:
+
+```go
+route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+	route.Get("/confirm-password", confirmations.Create).Name("password.confirm")
+	route.Post("/confirm-password", confirmations.Store)
+})
+```
+
+`ConfirmPassword` checks the password against the logged-in user's, and stores the time of the confirmation in the session when it matches. This handler, in `handlers/confirmations/confirmations.go`, then sends the user to the page they were visiting:
+
+```go
+package confirmations
+
+import (
+	"go.laravel.com/auth"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+)
+
+type ConfirmPassword struct {
+	Password string `json:"password"`
+}
+
+func (f *ConfirmPassword) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Password, rule.Required))
+}
+
+func Store(r *web.Request) *web.Response {
+	form, err := r.Validate[ConfirmPassword]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := auth.ConfirmPassword(r, form.Password); err != nil {
+		return web.Fail(err)
+	}
+
+	return auth.RedirectIntendedRoute("dashboard")
+}
+```
+
+If the password is wrong, `ConfirmPassword` returns a validation error, so `web.Fail` sends the user back to the form with "The provided password is incorrect." on the `password` field.
+
+`ConfirmPassword` throttles itself, so you don't need a [rate limit](rate-limiting.md) of your own on this handler. Each user gets five attempts a minute, counted across all of their devices. After that, `ConfirmPassword` doesn't check the password at all, and the `password` field gets "Too many attempts. Please try again in 12 seconds." with the time the user has to wait. A correct password clears the count. The counts live in your [cache](cache.md), like every other rate limit.
+
+<a name="how-long-a-confirmation-lasts"></a>
+### How long a confirmation lasts
+
+A confirmation lasts three hours. After that, `RequirePassword` asks for the password again. You may change the time with `AUTH_PASSWORD_TIMEOUT`, in seconds:
+
+```ini
+AUTH_PASSWORD_TIMEOUT=900
+```
+
+To use a shorter time for your most sensitive routes, set `Timeout` on the middleware:
+
+```go
+route.Middleware(auth.RequirePassword{Timeout: 5 * time.Minute}).Delete("/account", account.Destroy)
+```
+
+The confirmation belongs to the session, so it ends when the user logs out or their session expires, and the user confirms on each device separately. Logging in doesn't count as a confirmation, and a new login with `Attempt` or `Login` forgets an earlier one. [Changing the password](#changing-a-password) keeps the confirmation on the current device.
+
+To check for a confirmation yourself (for example, to decide whether a page shows a "confirm your password" prompt), call `auth.PasswordConfirmed`, which uses the time in `AUTH_PASSWORD_TIMEOUT`:
+
+```go
+if !auth.PasswordConfirmed(r) {
+	// ...
+}
+```
+
 <a name="stateless-authentication"></a>
 ## Stateless authentication
 
@@ -742,7 +853,7 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, and `UpdatePassword` return an error on those routes.
+A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, `UpdatePassword`, and `ConfirmPassword` return an error on those routes, and `RequirePassword` fails the request.
 
 <a name="testing"></a>
 ## Testing
@@ -787,6 +898,22 @@ func TestUsersCanLogIn(t *testing.T) {
 ```
 
 `AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, and `AssertGuest` checks that it has none (after a failed login, for example). To check that a login remembered the user, use `AssertCookiePresent("remember_web")`.
+
+To test a page behind [`RequirePassword`](#confirming-the-password) without posting to your confirmation page first, put the time of the confirmation in the session with `WithSession`:
+
+```go
+import "go.laravel.com/auth"
+
+func TestBillingShowsTheInvoices(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+
+	client.ActingAs(&user).
+		WithSession(map[string]any{auth.PasswordConfirmedKey: client.Now().Unix()}).
+		Get("/settings/billing").
+		AssertOK()
+}
+```
 
 > [!NOTE]
 > The authentication assertions read the session, and `ActingAs` logs its user in without it. A request sent with `ActingAs` counts as a guest in these assertions unless the handler logs a user in.

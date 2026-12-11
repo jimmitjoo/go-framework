@@ -78,6 +78,7 @@ func TestDefault(t *testing.T) {
 		},
 		SMS:     config.SMS{Sender: "log"},
 		Hashing: config.Hashing{Rounds: 12},
+		Auth:    config.Auth{PasswordTimeout: 3 * time.Hour},
 		Social:  config.Social{MicrosoftTenant: "common"},
 		Queue: config.Queue{
 			Default: "sync",
@@ -203,6 +204,7 @@ func TestFromEnv(t *testing.T) {
 		"RESEND_API_KEY":               "re_123",
 		"SES_CONFIGURATION_SET":        "transactional",
 		"BCRYPT_ROUNDS":                "10",
+		"AUTH_PASSWORD_TIMEOUT":        "900",
 		"GITHUB_CLIENT_ID":             "Iv1.8a61f9b3a7aba766",
 		"GITHUB_CLIENT_SECRET":         "github-secret",
 		"GITHUB_REDIRECT_URI":          "/login/github/callback",
@@ -355,6 +357,7 @@ func TestFromEnv(t *testing.T) {
 		},
 		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh", ClientID: "123.456", ClientSecret: "client-secret"},
 		Hashing: config.Hashing{Rounds: 10},
+		Auth:    config.Auth{PasswordTimeout: 15 * time.Minute},
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
 			MicrosoftTenant: "organizations",
@@ -470,19 +473,20 @@ func TestReverbReadsTheServerAndOneApplication(t *testing.T) {
 
 func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 	env := config.NewEnv(map[string]string{
-		"APP_DEBUG":         "maybe",
-		"APP_CIPHER":        "des-ede3",
-		"SERVER_PORT":       "70000",
-		"SESSION_LIFETIME":  "-5",
-		"SESSION_SAME_SITE": "loose",
-		"LOG_LEVEL":         "verbose",
-		"LOG_CHANNEL":       "stderr,slack",
-		"BCRYPT_ROUNDS":     "40",
-		"DB_TIME_PRECISION": "9",
+		"APP_DEBUG":             "maybe",
+		"APP_CIPHER":            "des-ede3",
+		"SERVER_PORT":           "70000",
+		"SESSION_LIFETIME":      "-5",
+		"SESSION_SAME_SITE":     "loose",
+		"LOG_LEVEL":             "verbose",
+		"LOG_CHANNEL":           "stderr,slack",
+		"BCRYPT_ROUNDS":         "40",
+		"DB_TIME_PRECISION":     "9",
+		"AUTH_PASSWORD_TIMEOUT": "0",
 	})
 
 	cfg := config.FromEnv(env)
-	if cfg.App.Debug || cfg.Server.Port != 8000 || cfg.Session.Lifetime != 2*time.Hour || cfg.Session.SameSite != http.SameSiteLaxMode || cfg.Hashing.Rounds != 12 {
+	if cfg.App.Debug || cfg.Server.Port != 8000 || cfg.Session.Lifetime != 2*time.Hour || cfg.Session.SameSite != http.SameSiteLaxMode || cfg.Hashing.Rounds != 12 || cfg.Auth.PasswordTimeout != 3*time.Hour {
 		t.Errorf("invalid settings changed the configuration: %+v", cfg)
 	}
 
@@ -500,6 +504,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		`config: LOG_LEVEL is set to "verbose", which isn't a log level`,
 		`config: LOG_CHANNEL is set to "stderr,slack", which isn't a list of the log channels stderr, stdout, daily, and laravel-cloud-socket`,
 		`config: BCRYPT_ROUNDS is set to "40", which isn't a whole number from 4 to 31`,
+		`config: AUTH_PASSWORD_TIMEOUT is set to "0", which isn't a whole number of seconds from 1 up`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Err() = %v\nwant it to contain %q", err, want)

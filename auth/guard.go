@@ -424,6 +424,8 @@ func (g *guard[U]) login(ctx context.Context, user *U, remember bool) error {
 	}
 
 	g.startSession(user)
+	// A password confirmed before this login may have been another user's.
+	g.session.Forget(PasswordConfirmedKey)
 	copied := *user
 	g.set(&copied)
 
