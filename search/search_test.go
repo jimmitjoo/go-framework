@@ -140,7 +140,7 @@ func sqliteConfig(t *testing.T, create ...func(t *testing.T, conn *db.DB)) *conf
 func createTables(t *testing.T, conn *db.DB) {
 	t.Helper()
 	ctx, schema := t.Context(), conn.Schema()
-	order := []string{"searchtest_authors", "searchtest_posts", "searchtest_jobs", "searchtest_failed_jobs", "searchtest_cache", "searchtest_cache_locks"}
+	order := []string{"searchtest_authors", "searchtest_posts", "searchtest_memos", "searchtest_jobs", "searchtest_failed_jobs", "searchtest_cache", "searchtest_cache_locks"}
 	for _, name := range slices.Backward(order) {
 		if err := schema.DropIfExists(ctx, name); err != nil {
 			t.Fatal(err)
@@ -163,6 +163,11 @@ func createTables(t *testing.T, conn *db.DB) {
 			if conn.Dialect() != db.SQLite {
 				table.FullText("body")
 			}
+		},
+		"searchtest_memos": func(table *db.Blueprint) {
+			table.ID()
+			table.String("title")
+			table.SoftDeletes()
 		},
 		"searchtest_jobs": func(table *db.Blueprint) {
 			table.ID()

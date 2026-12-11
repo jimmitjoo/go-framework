@@ -289,7 +289,7 @@ func Save[T any](ctx context.Context, m *T) error {
 	}
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		before, err := Query[T]().Where(s.key.Column, "=", s.keyOf(v)).LockForUpdate().First(ctx)
+		before, err := anyRow[T]().Where(s.key.Column, "=", s.keyOf(v)).LockForUpdate().First(ctx)
 		if err != nil {
 			return err
 		}
@@ -428,15 +428,23 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 // Delete returns [*db.NotFoundError]. If *T implements [DeletingHook],
 // Deleting runs inside a transaction with the delete. Delete then dispatches a
 // [Deleted] event.
+//
+// If T has a DeletedAt *time.Time field, Delete soft deletes m instead: it
+// sets DeletedAt, and UpdatedAt when T has it, on m and its row, and leaves
+// the row in the table, where queries skip it unless they call
+// [Builder.WithTrashed]. A model that is already soft deleted returns
+// [*db.NotFoundError]. Call [Restore] to bring the model back, or
+// [ForceDelete] to remove its row.
 func Delete[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("Delete")
 	remove := func(ctx context.Context) error {
-		deleted, err := db.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
-		if err != nil {
-			return err
+		v := reflect.ValueOf(m).Elem()
+		erase := s.remove
+		if s.softDeletes() {
+			erase = s.trash
 		}
-		if deleted == 0 {
-			return &db.NotFoundError{Table: s.table}
+		if err := erase(ctx, v); err != nil {
+			return err
 		}
 
 		return dispatcher(ctx).Dispatch(ctx, Deleted[T]{Model: *m})
@@ -474,7 +482,8 @@ func Is[T any](a, b *T) bool {
 }
 
 // Replicate returns a copy of m prepared for insertion as a new row, with its
-// ID, timestamps, loaded relationships, and aggregate counts cleared:
+// ID, timestamps (DeletedAt among them), loaded relationships, and aggregate
+// counts cleared:
 //
 //	billing := model.Replicate(shipping)
 //	billing.Kind = "billing"
@@ -485,7 +494,7 @@ func Is[T any](a, b *T) bool {
 func Replicate[T any](m T) T {
 	s := writeSchema[T]("Replicate")
 	v := WithoutRelations(reflect.ValueOf(m))
-	for _, f := range []*field{&s.key, s.createdAt, s.updatedAt} {
+	for _, f := range []*field{&s.key, s.createdAt, s.updatedAt, s.deletedAt} {
 		if f != nil {
 			unshared(v, f.Index).SetZero()
 		}
@@ -515,7 +524,8 @@ func unshared(v reflect.Value, index []int) reflect.Value {
 
 // Refresh reloads m's row from the database in place and re-fetches any
 // relationships that are currently loaded on m. If the row no longer exists,
-// Refresh returns [*db.NotFoundError] and leaves m unchanged.
+// Refresh returns [*db.NotFoundError] and leaves m unchanged. Refresh reads a
+// soft deleted model's row too.
 func Refresh[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("Refresh")
 	var held []string
@@ -525,7 +535,7 @@ func Refresh[T any](ctx context.Context, m *T) error {
 			held = append(held, r.name)
 		}
 	}
-	fresh, err := Query[T]().With(held...).Where(s.key.Column, "=", s.keyOf(v)).First(ctx)
+	fresh, err := anyRow[T]().With(held...).Where(s.key.Column, "=", s.keyOf(v)).First(ctx)
 	if err == nil {
 		*m = fresh
 	}
@@ -535,11 +545,11 @@ func Refresh[T any](ctx context.Context, m *T) error {
 
 // Fresh fetches a fresh copy of m's row from the database without modifying m
 // or loading relationships. If the row no longer exists, Fresh returns
-// [*db.NotFoundError].
+// [*db.NotFoundError]. Fresh reads a soft deleted model's row too.
 func Fresh[T any](ctx context.Context, m *T) (T, error) {
 	s := writeSchema[T]("Fresh")
 
-	return Query[T]().Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
+	return anyRow[T]().Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
 }
 
 // Destroy loads and deletes the models whose primary keys are in keys inside a

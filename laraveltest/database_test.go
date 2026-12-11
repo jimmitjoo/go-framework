@@ -48,6 +48,13 @@ var migrations = []db.Migration{
 			table.Timestamps()
 		})
 	}},
+	{Name: "2026_12_09_120000_create_laraveltest_drafts_table", Run: func(ctx context.Context) error {
+		return db.From(ctx).Schema().Create(ctx, "laraveltest_drafts", func(table *db.Blueprint) {
+			table.ID()
+			table.String("name")
+			table.SoftDeletes()
+		})
+	}},
 }
 
 // flights is an application that books flights, and books two at once in a

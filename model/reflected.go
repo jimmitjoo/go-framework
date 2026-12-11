@@ -33,26 +33,33 @@ func KeyField(t reflect.Type) (reflect.StructField, error) {
 
 // FindAll loads all rows of model type t whose primary keys are in keys from
 // ctx's database connection without eager-loading relationships, returning a
-// reflect.Value holding []t in database order and skipping missing keys.
+// reflect.Value holding []t in database order and skipping missing keys. Like
+// [Find], it skips the soft deleted rows of a model with a DeletedAt field, so
+// a queued job and a search index treat a soft deleted model as gone.
 func FindAll(ctx context.Context, t reflect.Type, keys []any) (reflect.Value, error) {
 	s := schemaFor(t)
 	models := reflect.New(reflect.SliceOf(t))
-	err := s.baseQuery.WhereIn(s.table+"."+s.key.Column, keys).GetInto(ctx, models.Interface())
+	q := s.trashed(s.baseQuery.WhereIn(s.table+"."+s.key.Column, keys), withoutTrashed)
+	err := q.GetInto(ctx, models.Interface())
 
 	return models.Elem(), err
 }
 
 func init() {
 	hooks.ModelScope = func(t reflect.Type, name string) (func(q *db.Query) *db.Query, error) {
-		scope, ok := scopeOf(t, schemaFor(t), name)
+		s := schemaFor(t)
+		scope, ok := scopeOf(t, s, name)
 		if !ok {
 			return nil, fmt.Errorf("model: %s has no method func (%[1]s) %[2]s(q *model.Builder[%[1]s]) *model.Builder[%[1]s]", t.Name(), name)
 		}
 
 		return func(q *db.Query) *db.Query {
-			q, _ = scope(q)
-			return q
+			q, _, mode := scope(q)
+			return s.trashed(q, mode)
 		}, nil
+	}
+	hooks.ModelWithoutTrashed = func(t reflect.Type, q *db.Query) *db.Query {
+		return schemaFor(t).trashed(q, withoutTrashed)
 	}
 	hooks.ModelRows = func(ctx context.Context, t reflect.Type, name, column string, keys []any) (reflect.Value, error) {
 		s := schemaFor(t)

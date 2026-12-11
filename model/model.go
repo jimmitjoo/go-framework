@@ -90,6 +90,18 @@
 // *Builder[Post]. A has_one, morph_one, or has_one_through field also accepts
 // of_many (latest, oldest, max:column, or min:column), such as
 // model:"has_one,of_many=latest", to select a single row from many.
+//
+// # Soft deletes
+//
+// A model with a DeletedAt *time.Time field soft deletes: [Delete] sets
+// deleted_at and leaves the row, and every query of the model, its
+// relationships among them, leaves the soft deleted rows out. Call
+// [Builder.WithTrashed] or [Builder.OnlyTrashed] to read them, [Restore] to
+// bring a model back, [ForceDelete] to remove its row, and [Trashed] to check
+// a model you hold:
+//
+//	trashed, err := model.Query[Post]().OnlyTrashed().Get(ctx)
+//	err = model.Restore(ctx, &trashed[0])
 package model
 
 import (
@@ -135,8 +147,11 @@ type schema struct {
 	key            field
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
-	relations            []*relation
-	relationByName       map[string]*relation
+	// deletedAt is the DeletedAt *time.Time field of a model that soft
+	// deletes, or nil.
+	deletedAt      *field
+	relations      []*relation
+	relationByName map[string]*relation
 	// embeds are the fields tagged db:",embed", which span several columns.
 	embeds []embed
 	// model is the model's type: the type itself, or the model an element
@@ -260,6 +275,10 @@ func readSchema(t reflect.Type) *schema {
 			} else {
 				s.updatedAt = &field
 			}
+		case f.Column == "deleted_at" && field.typ == reflect.PointerTo(timeType):
+			s.deletedAt = &field
+		case f.Column == "deleted_at" || structField.Name == "DeletedAt":
+			panic(notSoftDeleting(t, structField, f.Column))
 		}
 	}
 	if s.key.Index == nil {

@@ -21,10 +21,16 @@ var OnlyEvents func(listener any, accepts func(event reflect.Type) bool) any
 // ModelScope returns a function that adds to a query of the model type t the
 // clauses of t's method called name, which takes and returns a
 // *model.Builder of t, such as SearchIndexed. The function wraps the
-// method's conditions in parentheses, as model.Builder.Scope does. It
-// returns an error when t has no method called name with that signature.
-// Package model sets it.
+// method's conditions in parentheses, as model.Builder.Scope does. For a
+// model that soft deletes, it also leaves out the soft deleted rows, unless
+// the method calls WithTrashed or OnlyTrashed. It returns an error when t has
+// no method called name with that signature. Package model sets it.
 var ModelScope func(t reflect.Type, name string) (func(q *db.Query) *db.Query, error)
+
+// ModelWithoutTrashed returns q, a query of the table of the model type t,
+// without the model's soft deleted rows, or q itself when the model doesn't
+// soft delete. Package model sets it.
+var ModelWithoutTrashed func(t reflect.Type, q *db.Query) *db.Query
 
 // ModelRows returns the models of type t whose column is one of keys, read
 // through t's method called name, which takes and returns a *model.Builder

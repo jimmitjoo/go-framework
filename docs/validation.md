@@ -1217,6 +1217,12 @@ categories := model.Exists[models.Category]().WhereGroup(
 )
 ```
 
+When the model [soft deletes](models.md#soft-deleting), both rules count its soft deleted rows, because a unique index still holds their values and a foreign key may still point at them. To leave them out (for example, to reject the ID of a soft deleted category), call `WithoutTrashed`:
+
+```go
+rule.Field(&f.CategoryID, rule.Required, model.Exists[models.Category]().WithoutTrashed())
+```
+
 When a condition needs a route parameter, build the rules from the request. Here, an invitation's email must be unique within the team in the route, not across all teams:
 
 ```go

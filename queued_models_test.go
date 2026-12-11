@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
@@ -116,15 +119,48 @@ func (c strictWelcomeCallback) Then(ctx context.Context, batch *queue.Batch) err
 	return nil
 }
 
-var modelJobs = []any{greetJob{}, forgetJob{}, noteJob{}, batchNotes{}, welcomeCallback{}, strictWelcomeCallback{}}
+// jobDraft is a model that soft deletes.
+type jobDraft struct {
+	ID        int64      `json:"id"`
+	Title     string     `json:"title"`
+	DeletedAt *time.Time `json:"deleted_at"`
+}
+
+func (jobDraft) TableName() string { return "apptest_job_drafts" }
+
+// reviewJob notes the titles of the drafts it holds when it runs.
+type reviewJob struct {
+	Key    string
+	Draft  jobDraft   `queue:"model"`
+	Others []jobDraft `queue:"model"`
+}
+
+func (j reviewJob) Handle(ctx context.Context) error {
+	titles := []string{}
+	for _, d := range j.Others {
+		titles = append(titles, d.Title)
+	}
+	note(j.Key, fmt.Sprintf("reviewed %s with %v", j.Draft.Title, titles))
+
+	return nil
+}
+
+var modelJobs = []any{greetJob{}, forgetJob{}, reviewJob{}, noteJob{}, batchNotes{}, welcomeCallback{}, strictWelcomeCallback{}}
 
 func createJobModelTables(t *testing.T, conn *db.DB) {
 	t.Helper()
 	schema := conn.Schema()
-	for _, table := range []string{"apptest_job_posts", "apptest_job_users"} {
+	for _, table := range []string{"apptest_job_posts", "apptest_job_users", "apptest_job_drafts"} {
 		if err := schema.DropIfExists(t.Context(), table); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := schema.Create(t.Context(), "apptest_job_drafts", func(table *db.Blueprint) {
+		table.ID()
+		table.String("title")
+		table.SoftDeletes()
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if err := schema.Create(t.Context(), "apptest_job_users", func(table *db.Blueprint) {
 		table.ID()
@@ -295,6 +331,35 @@ func TestAJobWhoseModelIsGoneIsDeletedAndEndsItsChain(t *testing.T) {
 		if got := noted(key); len(got) != 3 || got[0] != "b" || !strings.HasPrefix(got[1], "then ") || got[2] != "finally cancelled=false" {
 			t.Errorf("noted %q, want the batch to skip the deleted job and finish", got)
 		}
+	})
+}
+
+func TestAJobTreatsASoftDeletedModelAsGone(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		client, _ := loggedModelsClient(t, cfg, conn)
+		key := noteKey(t)
+		ctx := client.Context()
+		kept, trashed := create(t, conn, jobDraft{Title: "Kept"}), create(t, conn, jobDraft{Title: "Trashed"})
+		_, err := queue.Bulk(ctx,
+			reviewJob{Key: key, Draft: kept, Others: []jobDraft{trashed, kept}},
+			reviewJob{Key: key, Draft: trashed},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Delete(ctx, &trashed); err != nil {
+			t.Fatal(err)
+		}
+		client.AssertDatabaseCount("apptest_job_drafts", 2)
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if diff := cmp.Diff([]string{"reviewed Kept with [Kept]"}, noted(key)); diff != "" {
+			t.Errorf("the jobs' notes differ, want the soft deleted draft left out of the slice and its own job deleted (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"reviewJob succeeded", "reviewJob missing models"}, noted(processedKey(t))); diff != "" {
+			t.Errorf("the jobs' outcomes differ (-want +got):\n%s", diff)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 0)
 	})
 }
 

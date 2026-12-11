@@ -630,6 +630,33 @@ users, err := model.Query[models.User]().
 
 If you pass a dotted name to `WithQuery`, the clauses apply only to the last relationship, and Laravel loads the relationships before it in full. For example, `WithQuery("posts.comments", ...)` loads every post of each user, but only the comments that match the clauses.
 
+When the related model [soft deletes](models.md#soft-deleting), a relationship leaves its soft deleted rows out: eager loads, `Has` and `WhereHas`, counts and the other aggregates, and `model.Related` all skip them, and a `belongs_to` field whose parent is soft deleted stays `nil`. To read them, call `WithTrashed` or `OnlyTrashed` in the clauses:
+
+```go
+users, err := model.Query[models.User]().
+	WithQuery("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.WithTrashed()
+	}).
+	Get(r)
+```
+
+A [relationship's `scope` method](#filtered-relationships) may call them too, which gives the model a relationship that always reads the soft deleted rows:
+
+```go
+type User struct {
+	// ...
+	TrashedPosts []Post `json:"trashed_posts,omitzero" model:"has_many,scope=InTrash"`
+}
+
+func (Post) InTrash(q *model.Builder[Post]) *model.Builder[Post] {
+	return q.OnlyTrashed()
+}
+```
+
+When both the scope and the clauses of a query choose, the clauses win. A through relationship skips soft deleted intermediate models, and a relationship with `of_many` picks its one row from those that aren't soft deleted, in both cases unless the relationship's scope asks for them.
+
+Writes to a join table, such as `model.Attach`, `model.Detach`, and `model.Sync`, work on a model's join rows whether or not the related model is soft deleted, so `model.Sync` also detaches a soft deleted model that isn't in its list.
+
 <a name="counting-related-models"></a>
 ### Counting related models
 
